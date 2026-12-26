@@ -1,0 +1,248 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AlpineView — карты, точки, маршруты</title>
+  <link rel="stylesheet" href="style.css?v=61">
+<link rel="icon" href="favicon.svg">
+</head>
+<body>
+<div id="boot">
+  <div class="boot-inner">
+    <img class="boot-logo" src="img/emblema.png" alt="">
+    <div class="boot-name">AlpineView</div>
+    <div class="boot-ver">карты, точки, маршруты</div>
+    <div class="boot-track"><i id="bootBar"></i></div>
+    <div class="boot-text" id="bootText">Запуск…</div>
+  </div>
+</div>
+<div id="app">
+
+  <header id="topbar">
+    <img class="applogo" src="img/emblema.png" alt="AlpineView">
+    <div class="appmenu">
+      <button id="btnAppMenu" class="menu-btn">Меню ▾</button>
+      <div id="appMenuPanel" class="menu-panel hidden">
+        <button id="miSave">Сохранить проект</button>
+        <button id="miOpen">Открыть проект</button>
+        <div class="sep"></div>
+        <button id="miMapsBasemap">Подложка OSM: выкл</button>
+        <div class="sep"></div>
+        <button id="miQuit" class="danger">Выход из программы</button>
+      </div>
+    </div>
+    <div class="appmenu">
+      <button id="btnCreateMenu" class="menu-btn">Создать ▾</button>
+      <div id="createMenuPanel" class="menu-panel hidden">
+        <button id="miRoute">Маршрут</button>
+      </div>
+    </div>
+    <div class="appmenu">
+      <button id="btnHelpMenu" class="menu-btn">Помощь ▾</button>
+      <div id="helpMenuPanel" class="menu-panel hidden">
+        <button id="miGuide">Инструкция</button>
+        <button id="miFeatures">Функционал</button>
+        <button id="miChanges">Изменения</button>
+        <button id="miUpdate">Проверить обновления</button>
+        <div class="sep"></div>
+        <button id="miAbout">О программе</button>
+      </div>
+    </div>
+    <div class="grow"></div>
+    <div class="searchwrap">
+      <input id="gSearch" class="search" placeholder="Поиск точки по названию… (Ctrl+F)" autocomplete="off">
+      <div id="gResults" class="results hidden"></div>
+    </div>
+    <button id="btnImport" class="act">Импортировать</button>
+    <button id="btnExport" class="act">Экспорт</button>
+    <button id="btnCenter" class="act" title="Центр экрана">⊕</button>
+    <button id="btnSide" title="Скрыть панель">☰</button>
+  </header>
+
+  <div id="body">
+    <aside id="side">
+      <div id="trackPanel" class="track-panel hidden">
+        <div class="sectitle" id="trkTitle">Новый маршрут</div>
+        <div class="row"><label>Название</label><input id="trkName" placeholder="имя файла или папки"></div>
+        <div class="row"><label>Цвет</label><input id="trkColor" type="color" value="#ff4d4d"></div>
+        <div class="row">
+          <label>Стиль линии</label>
+          <select id="trkStyle">
+            <option value="solid">сплошная</option>
+            <option value="dash">широкий пунктир</option>
+            <option value="dot">короткий пунктир</option>
+            <option value="dashdot">штрих-пунктир</option>
+            <option value="long">редкий широкий пунктир</option>
+          </select>
+        </div>
+        <div class="row"><label>Толщина</label><input id="trkWidth" type="range" min="1" max="12" step="0.5" value="4"></div>
+        <div class="row">
+          <label>Куда</label>
+          <select id="trkTarget"></select>
+        </div>
+        <div class="hint" id="trkCount">Точек: 0</div>
+        <div class="hint">ЛКМ на карте — точка. Линия тянется от предыдущей точки. Shift + ЛКМ — двигать карту, не добавляя точек.</div>
+        <div class="row btns">
+          <button id="trkUndo" title="Убрать последнюю точку маршрута">Отменить последнее</button>
+        </div>
+        <div class="row btns">
+          <button id="trkFinish" class="primary">Завершить</button>
+          <button id="trkCancel">Отмена</button>
+        </div>
+      </div>
+      <div id="editPanel" class="track-panel hidden">
+        <div class="sectitle" id="editTitle">Правка маршрута</div>
+        <div class="hint" id="editCount">Точек: 0</div>
+        <div class="hint">ЛКМ по линии — вставить точку в это место. Вершину можно перетащить. ПКМ по вершине — удалить. Shift + ЛКМ — двигать карту.</div>
+        <div class="row btns">
+          <button id="editAddEnd">Добавить в конец</button>
+        </div>
+        <div class="row btns">
+          <button id="editSave" class="primary">Сохранить</button>
+          <button id="editCancel">Отмена</button>
+        </div>
+      </div>
+      <nav class="tabs">
+        <button data-tab="layers" class="on">Основная</button>
+        <button data-tab="points">Точки</button>
+        <button data-tab="settings">Настройки</button>
+      </nav>
+
+      <div class="tab-body" id="tab-layers">
+        <div class="sectitle">Слои и карты <span id="mapsCount" class="muted"></span></div>
+        <div id="layersList" class="list"></div>
+        <div class="sectitle">Центр экрана</div>
+        <div id="centerCoords" class="coords"></div>
+        <div class="sectitle">Курсор</div>
+        <div id="cursorCoords" class="coords"></div>
+        <div class="sectitle">Перейти к координатам</div>
+        <div class="row">
+          <input id="gotoInput" placeholder="X Y  или  широта, долгота">
+          <button id="btnGoto">→</button>
+        </div>
+        <div class="hint">Формат ввода — как в выбранной системе координат.</div>
+        <div class="sectitle">Поиск квадрата</div>
+        <div class="row">
+          <input id="sqInput" placeholder="3550 или 3550-4" maxlength="8" inputmode="numeric">
+          <button id="sqFind" title="Найти квадрат">→</button>
+          <button id="sqClear" title="Снять подсветку">✕</button>
+        </div>
+        <div id="sqInfo" class="hint">Квадрат 1×1 км по километровой сетке СК-42: первые две цифры — 3-я и 4-я цифры X, вторые две — 3-я и 4-я цифры Y. Введите 4 цифры — найдётся квадрат; добавьте через тире клетку 1–9 (например 3550-4) — найдётся клетка по спирали.</div>
+        <input id="mapInput" type="file" accept="image/png,image/jpeg,image/webp" multiple class="hidden">
+        <input id="mbtInput" type="file" accept=".mbtiles" multiple class="hidden">
+      </div>
+
+      <div class="tab-body hidden" id="tab-points">
+        <div class="row btns">
+          <button id="ptAddFolder" class="primary">+ Папка</button>
+        </div>
+        <div class="sectitle">Точки <span id="ptsCount" class="muted"></span></div>
+        <input id="ptsFilter" class="search" placeholder="Фильтр по названию…">
+        <div id="pointsList" class="list"></div>
+        <div class="hint">Точки и папки перетаскиваются мышью. Нажмите точку, чтобы перейти к ней на карте.</div>
+      </div>
+
+      <div class="tab-body hidden" id="tab-settings">
+        <div class="sectitle">Система координат</div>
+        <div class="row">
+          <select id="setCs">
+            <option value="sk42">СК-42, Гаусс-Крюгер</option>
+            <option value="wgs84">WGS-84, градусы</option>
+            <option value="utm">UTM</option>
+            <option value="msk">МСК (своя)</option>
+          </select>
+        </div>
+
+        <div class="sectitle">Единицы и вид</div>
+        <div class="row">
+          <label>Расстояния</label>
+          <select id="setUnits"><option value="m">метры</option><option value="km">километры</option></select>
+        </div>
+        <div class="row"><label>Размер значков</label><input id="setPointSize" type="range" min="3" max="14" value="6"></div>
+        <div class="row"><label>Толщина линий</label><input id="setLineWidth" type="range" min="1" max="10" step="0.5" value="2"></div>
+
+        <div class="hint">Стиль и толщину линий задавайте для каждого файла отдельно — кнопка «≋» в списке слоёв.</div>
+
+        <div class="row"><label>Цвет новых точек</label><input id="setMarkColor" type="color" value="#e0a03a"></div>
+        <label class="check"><input type="checkbox" id="setLabels" checked> подписи точек</label>
+        <label class="check"><input type="checkbox" id="setGrid"> координатная сетка</label>
+        <div class="row"><label>Шаг, км</label><input id="setGridStep" type="number" min="1" max="50" value="1" class="num"></div>
+        <div class="row"><label>Толщина линий сетки</label><input id="setGridWidth" type="range" min="0.5" max="6" step="0.5" value="1"></div>
+        <label class="check"><input type="checkbox" id="setRings"> круговая линейка от центра</label>
+        <div class="row">
+          <label>Шаг колец</label>
+          <select id="setRingStep">
+            <option value="0">авто</option>
+            <option value="0.1">100 м</option>
+            <option value="0.25">250 м</option>
+            <option value="0.5">500 м</option>
+            <option value="1">1 км</option>
+            <option value="2">2 км</option>
+            <option value="5">5 км</option>
+            <option value="10">10 км</option>
+            <option value="25">25 км</option>
+          </select>
+          <input id="setRingCount" type="number" min="1" max="8" value="4" class="num" title="Число колец">
+        </div>
+        <div class="row"><label>Цвет линейки</label><input id="setRingColor" type="color" value="#e0a03a"></div>
+        <div class="row"><label>Толщина линий линейки</label><input id="setRingWidth" type="range" min="0.5" max="6" step="0.1" value="1.2"></div>
+
+        <div class="sectitle">Центр экрана</div>
+        <label class="check"><input type="checkbox" id="setCenterDot" checked> показывать метку центра</label>
+        <div class="row"><label>Размер метки</label><input id="setCenterSize" type="range" min="2" max="24" value="6"></div>
+        <div class="row"><label>Цвет метки</label><input id="setCenterColor" type="color" value="#ff4d4d"></div>
+
+        <div class="row"><button id="btnReset" class="danger">Сбросить настройки</button></div>
+      </div>
+    </aside>
+
+    <div id="view">
+      <canvas id="map"></canvas>
+      <div id="crosshair"></div>
+
+      <div id="hud" class="hidden">
+        <div class="hud-title">Цель</div>
+        <div id="hudTarget" class="hud-line"></div>
+        <div class="hud-row"><span>от центра</span><b id="hudDist">—</b></div>
+        <div class="hud-row"><span>азимут</span><b id="hudAz">—</b></div>
+        <div class="hud-actions">
+          <button id="hudClear">Снять</button>
+          <button id="hudPoint">Точка в цель</button>
+        </div>
+      </div>
+
+      <div id="scalebar"><i></i><b></b></div>
+
+      <div id="statusbar">
+        <span id="sbCoords">—</span>
+        <span id="sbElev" class="sep"></span>
+        <span id="sbDist"></span>
+        <span id="sbScale" class="sep"></span>
+        <span id="sbTiles" class="sep"></span>
+        <span id="sbAttr" class="sep attr"></span>
+      </div>
+
+      <div id="menu" class="hidden"></div>
+      <div id="toast" class="hidden"></div>
+      <div id="drop" class="hidden"><div>Отпустите файлы — добавлю в слои</div></div>
+    </div>
+  </div>
+</div>
+
+<div id="modalRoot" class="hidden">
+  <div class="modal-back"></div>
+  <div class="modal">
+    <div class="modal-head"><span id="modalTitle"></span><button id="modalX">✕</button></div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-foot" id="modalFoot"></div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" multiple accept=".gpx,.kml,.kmz,.csv,.tsv,.txt,.ldk,.aqm,.xml,.json" class="hidden">
+
+<script src="geo.js?v=61"></script>
+<script src="app.js?v=61"></script>
+</body>
+</html>
+

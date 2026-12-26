@@ -1,0 +1,15 @@
+﻿target/
+node_modules/
+_backup_python_version/
+dist/
+build/
+build_exe/
+backup/
+AlpineView-data/
+__pycache__/
+*.pyc
+*.exe
+*.mbtiles
+*.ldk
+*.kml
+gh-token.txt

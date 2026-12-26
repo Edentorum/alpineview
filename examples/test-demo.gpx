@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1">
+  <wpt lat="55.7601" lon="37.6180"><name>Мост</name><desc>Проверочная точка 1</desc><ele>145</ele><sym>Flag, Blue</sym></wpt>
+  <wpt lat="55.7450" lon="37.6050"><name>Склад</name><desc>Проверочная точка 2</desc><ele>132</ele></wpt>
+  <wpt lat="55.7700" lon="37.6500"><name>Пост</name><desc>Проверочная точка 3</desc></wpt>
+  <trk><name>Маршрут проверки</name><trkseg>
+    <trkpt lat="55.7400" lon="37.5900"/><trkpt lat="55.7500" lon="37.6100"/>
+    <trkpt lat="55.7600" lon="37.6300"/><trkpt lat="55.7700" lon="37.6600"/>
+    <trkpt lat="55.7750" lon="37.6800"/>
+  </trkseg></trk>
+  <rte><name>Обход</name>
+    <rtept lat="55.7350" lon="37.6250"/><rtept lat="55.7420" lon="37.6450"/><rtept lat="55.7480" lon="37.6600"/>
+  </rte>
+</gpx>
