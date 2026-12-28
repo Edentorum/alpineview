@@ -36,7 +36,9 @@
       <button id="btnCreateMenu" class="menu-btn">Инструменты ▾</button>
       <div id="createMenuPanel" class="menu-panel hidden">
         <button id="miRoute">Маршрут</button>
+        <button id="miArea">Область</button>
         <button id="miMergeLayers">Объединить слои в один…</button>
+        <button id="miDuplicates">Проверка дубликатов</button>
       </div>
     </div>
     <div class="appmenu">
@@ -64,7 +66,9 @@
       <div id="trackPanel" class="track-panel hidden">
         <div class="sectitle" id="trkTitle">Новый маршрут</div>
         <div class="row"><label>Название</label><input id="trkName" placeholder="имя файла или папки"></div>
-        <div class="row"><label>Цвет</label><input id="trkColor" type="color" value="#ff4d4d"></div>
+        <div class="row"><label id="trkColorLabel">Цвет линии</label><input id="trkColor" type="color" value="#ff4d4d"></div>
+        <div class="row hidden" id="trkAreaRowFill"><label>Цвет заливки</label><input id="trkFill" type="color" value="#4fb99f"></div>
+        <div class="row hidden" id="trkAreaRowOpacity"><label>Прозрачность заливки</label><input id="trkFillOpacity" type="range" min="0" max="100" step="5" value="25"></div>
         <div class="row">
           <label>Стиль линии</label>
           <select id="trkStyle">
@@ -81,7 +85,12 @@
           <select id="trkTarget"></select>
         </div>
         <div class="hint" id="trkCount">Точек: 0</div>
-        <div class="hint">ЛКМ на карте — точка. Линия тянется от предыдущей точки. Shift + ЛКМ — двигать карту, не добавляя точек.</div>
+        <div class="hint" id="trkHint">ЛКМ на карте — точка. Линия тянется от предыдущей точки. Shift + ЛКМ — двигать карту, не добавляя точек.</div>
+        <div class="sectitle">Точки маршрута — названия</div>
+        <div id="trkPointsList" class="vnames-list"></div>
+        <div class="row btns">
+          <button id="trkAddNamed">+ Точка с названием…</button>
+        </div>
         <div class="row btns">
           <button id="trkUndo" title="Убрать последнюю точку маршрута">Отменить последнее</button>
         </div>
@@ -93,7 +102,17 @@
       <div id="editPanel" class="track-panel hidden">
         <div class="sectitle" id="editTitle">Правка маршрута</div>
         <div class="hint" id="editCount">Точек: 0</div>
-        <div class="hint">ЛКМ по линии — вставить точку в это место. Вершину можно перетащить. ПКМ по вершине — удалить. Shift + ЛКМ — двигать карту.</div>
+        <div class="hint">ЛКМ по линии — вставить точку в это место. Вершину можно перетащить. ПКМ по вершине — меню: задать имя или удалить вершину. Для области «Сохранить» замыкает контур от последней вершины к первой. Shift + ЛКМ — двигать карту.</div>
+        <div id="editAreaBox" class="hidden">
+          <div class="row"><label>Цвет линии</label><input id="editAreaLine" type="color" value="#ff4d4d"></div>
+          <div class="row"><label>Цвет заливки</label><input id="editAreaFill" type="color" value="#4fb99f"></div>
+          <div class="row"><label>Прозрачность заливки</label><input id="editAreaOpacity" type="range" min="0" max="100" step="5" value="25"></div>
+        </div>
+        <div class="sectitle">Точки маршрута — названия</div>
+        <div id="editPointsList" class="vnames-list"></div>
+        <div class="row btns">
+          <button id="editAddNamed">+ Точка с названием…</button>
+        </div>
         <div class="row btns">
           <button id="editAddEnd">Добавить в конец</button>
         </div>
@@ -105,6 +124,7 @@
       <nav class="tabs">
         <button data-tab="layers" class="on">Основная</button>
         <button data-tab="points">Точки</button>
+        <button data-tab="routes">Маршруты</button>
         <button data-tab="settings">Настройки</button>
       </nav>
 
@@ -140,6 +160,17 @@
         <input id="ptsFilter" class="search" placeholder="Фильтр по названию…">
         <div id="pointsList" class="list"></div>
         <div class="hint">Точки и папки перетаскиваются мышью. Нажмите точку, чтобы перейти к ней на карте.</div>
+      </div>
+
+      <div class="tab-body hidden" id="tab-routes">
+        <div class="row btns">
+          <button id="rtToLayer" class="primary">В новый слой…</button>
+          <button id="rtDelete">Удалить</button>
+        </div>
+        <div class="sectitle">Маршруты и линии <span id="rtCount" class="muted"></span></div>
+        <input id="rtFilter" class="search" placeholder="Фильтр по названию…">
+        <div id="routesList" class="list"></div>
+        <div class="hint">Отметьте маршруты и линии и нажмите «В новый слой…» — они будут перенесены в отдельный слой (физически, из исходных слоёв). Строку можно перетащить на название слоя, чтобы перенести её в этот слой. Нажмите на строку, чтобы показать объект на карте и открыть его карточку.</div>
       </div>
 
       <div class="tab-body hidden" id="tab-settings">

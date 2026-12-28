@@ -42,6 +42,9 @@
     lineWidth: 2,
     routeStyle: 'dash',
     routeWidth: 4,
+    areaLineColor: '#ff4d4d',
+    areaFillColor: '#4fb99f',
+    areaFillOpacity: 0.25,
     markColor: '#e0a03a',
     labels: true,
     showGrid: false,
@@ -484,6 +487,7 @@
     for (const L of vis) {
       for (const f of L.features) {
         if (f.kind === 'line' || f.kind === 'area') {
+          if (routeHidden(L, f)) continue;
           const pts = f.coords;
           if (!pts || pts.length < 2) continue;
           ctx.beginPath();
@@ -498,10 +502,15 @@
           const col = f.color || L.color;
           let lw = Math.max(0.8, Math.min(12, f.width || ST.lineWidth || 2));
           if (f.kind === 'area') {
-            ctx.fillStyle = hexA(col, .18);
+            const ap = f.props || {};
+            const fillCol = ap.fillColor || f.color || L.color || '#4fb99f';
+            const fo = ap.fillOpacity != null && isFinite(Number(ap.fillOpacity))
+              ? Math.max(0, Math.min(1, Number(ap.fillOpacity))) : 0.18;
+            try { ctx.closePath(); } catch (e) { /* путь ещё не начат */ }
+            ctx.fillStyle = hexA(fillCol, fo);
             ctx.fill();
-            ctx.strokeStyle = col;
-            ctx.lineWidth = lw;
+            ctx.strokeStyle = f.color || L.lineColor || L.color;
+            ctx.lineWidth = Math.max(0.8, Math.min(12, f.width || ST.lineWidth || 2));
             ctx.stroke();
           } else {
             if (f.props && (f.props.route || f.props.track)) {
@@ -534,6 +543,17 @@
         ctx.fill();
         ctx.strokeStyle = '#0b0f11';
         ctx.stroke();
+        const vn = EDIT.names && String(EDIT.names[i] || '').trim();
+        if (vn) {
+          ctx.font = '600 12px "Segoe UI", sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(0,0,0,.88)';
+          ctx.strokeText(vn, sx2 + 7, sy2 - 5);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(vn, sx2 + 7, sy2 - 5);
+        }
       }
       ctx.restore();
     }
@@ -549,6 +569,12 @@
       for (let i = 0; i < TRACK.pts.length; i++) {
         const [sx, sy] = scr(TRACK.pts[i].lat, TRACK.pts[i].lon);
         if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy);
+      }
+      if (TRACK.kind === 'area' && TRACK.pts.length >= 3) {
+        ctx.closePath();
+        ctx.fillStyle = hexA(TRACK.fillColor || TRACK.color || '#4fb99f',
+          Math.max(0, Math.min(1, TRACK.fillOpacity != null ? TRACK.fillOpacity : 0.25)));
+        ctx.fill();
       }
       ctx.strokeStyle = TRACK.color || '#ff4d4d';
       ctx.lineWidth = Math.max(1, TRACK.width || 4);
@@ -574,6 +600,17 @@
         ctx.lineWidth = 2;
         ctx.strokeStyle = TRACK.color || '#ff4d4d';
         ctx.stroke();
+        const vn = String(p.name || '').trim();
+        if (vn) {
+          ctx.font = '600 12px "Segoe UI", sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = 'rgba(0,0,0,.88)';
+          ctx.strokeText(vn, sx + 7, sy - 5);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(vn, sx + 7, sy - 5);
+        }
       }
       ctx.restore();
     }
@@ -1472,6 +1509,7 @@
           const d = Math.hypot(sx - x, sy - y);
           if (d <= tol && d < bestD) { bestD = d; best = { f, L }; }
         } else {
+          if (routeHidden(L, f)) continue;
           let prev = null;
           for (let i = 0; i < f.coords.length; i++) {
             const [sx, sy] = project(f.coords[i][1], f.coords[i][0]);
@@ -1532,8 +1570,10 @@
       }
       const p = atScreen(sx, sy);
       const pts = EDIT.f.coords;
+      if (!Array.isArray(EDIT.names)) EDIT.names = lineNames(EDIT.f);
       if (EDIT.addEnd) {
         pts.push([p.lon, p.lat]);
+        EDIT.names.push('');
         editRefresh();
         return;
       }
@@ -1542,7 +1582,9 @@
         toast('Кликните по самой линии, чтобы вставить точку', true);
         return;
       }
-      pts.splice(editInsertIndex(sx, sy), 0, [p.lon, p.lat]);
+      const ins = editInsertIndex(sx, sy);
+      pts.splice(ins, 0, [p.lon, p.lat]);
+      EDIT.names.splice(ins, 0, '');
       editRefresh();
       return;
     }
@@ -1656,9 +1698,58 @@
     if (EDIT) {
       const v = editHitVertex(sx, sy);
       if (v >= 0) {
-        if (EDIT.f.coords.length <= 2) { toast('В линии должно остаться хотя бы две точки', true); return; }
-        EDIT.f.coords.splice(v, 1);
-        editRefresh();
+        showVertexMenu(sx, sy, {
+          title: 'Точка маршрута ' + (v + 1),
+          name: (EDIT.names && EDIT.names[v]) || '',
+          onName: () => {
+            if (!EDIT) return;
+            const cur = (EDIT.names && EDIT.names[v]) || '';
+            inputDialog('Название точки маршрута', cur, val => {
+              if (!EDIT) return;
+              if (!Array.isArray(EDIT.names)) EDIT.names = lineNames(EDIT.f);
+              const t = String(val == null ? '' : val).replace(/\s+/g, ' ').trim();
+              EDIT.names[v] = t;
+              refreshEditPointsList();
+              dirty = true; schedule();
+              toast(t ? 'Имя точки сохранено' : 'Имя точки очищено');
+            });
+          },
+          onDelete: () => {
+            if (!EDIT) return;
+            if (EDIT.f.coords.length <= 2) { toast('В линии должно остаться хотя бы две точки', true); return; }
+            EDIT.f.coords.splice(v, 1);
+            if (Array.isArray(EDIT.names)) EDIT.names.splice(v, 1);
+            editRefresh();
+          }
+        });
+        return;
+      }
+    }
+    if (TRACK) {
+      const vi = hitTrackVertex(sx, sy);
+      if (vi >= 0) {
+        showVertexMenu(sx, sy, {
+          title: 'Точка маршрута ' + (vi + 1),
+          name: (TRACK.pts[vi] && TRACK.pts[vi].name) || '',
+          onName: () => {
+            if (!TRACK || !TRACK.pts[vi]) return;
+            inputDialog('Название точки маршрута', TRACK.pts[vi].name || '', val => {
+              if (!TRACK || !TRACK.pts[vi]) return;
+              TRACK.pts[vi].name = String(val == null ? '' : val).replace(/\s+/g, ' ').trim();
+              refreshTrackPointsList();
+              dirty = true; schedule();
+              toast(TRACK.pts[vi].name ? 'Имя точки сохранено' : 'Имя точки очищено');
+            });
+          },
+          onDelete: () => {
+            if (!TRACK || !TRACK.pts[vi]) return;
+            TRACK.pts.splice(vi, 1);
+            const c = el('trkCount');
+            if (c) c.textContent = 'Точек: ' + TRACK.pts.length;
+            refreshTrackPointsList();
+            dirty = true; schedule();
+          }
+        });
         return;
       }
     }
@@ -1777,6 +1868,22 @@
         if (Math.hypot(p[0] - sx, p[1] - sy) <= Math.max(8, zoomPointSize(view.zoom) + 4)) return { feature: f, layer: L };
       }
     }
+    // клик по маршруту/линии/полигону на карте — сразу показываем карточку
+    const lineTol = 9;
+    for (let i = LAYERS.length - 1; i >= 0; i--) {
+      const L = LAYERS[i];
+      if (L.visible === false) continue;
+      for (const f of (L.features || [])) {
+        if (!f || (f.kind !== 'line' && f.kind !== 'area') || !f.coords || f.coords.length < 2) continue;
+        if (routeHidden(L, f)) continue;
+        let prev = null;
+        for (let k = 0; k < f.coords.length; k++) {
+          const [px, py] = project(f.coords[k][1], f.coords[k][0]);
+          if (prev && distToSeg(sx, sy, prev[0], prev[1], px, py) <= lineTol) return { feature: f, layer: L };
+          prev = [px, py];
+        }
+      }
+    }
     return null;
   }
 
@@ -1791,6 +1898,7 @@
       if (L.visible === false) continue;
       for (const f of L.features) {
         if (f.kind !== 'line' && f.kind !== 'area') continue;
+        if (routeHidden(L, f)) continue;
         const pts = f.coords;
         if (!pts || pts.length < 2) continue;
         let prev = null;
@@ -1901,6 +2009,39 @@
   }
   function hideMenu() { el('menu').classList.add('hidden'); }
 
+  // меню вершины маршрута (ПКМ по точке в режиме правки или рисования)
+  function showVertexMenu(x, y, opts) {
+    const m = el('menu');
+    if (!m) return;
+    m.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'coords-mini';
+    head.textContent = opts.title || 'Точка маршрута';
+    m.appendChild(head);
+    const add = (text, fn) => {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.onclick = () => { hideMenu(); fn(); };
+      m.appendChild(b);
+    };
+    add(opts.name ? 'Задать имя… (сейчас: ' + opts.name + ')' : 'Задать имя', opts.onName);
+    add('Удалить', opts.onDelete);
+    m.classList.remove('hidden');
+    const vw = el('view').getBoundingClientRect();
+    m.style.left = Math.min(x, vw.width - 230) + 'px';
+    m.style.top = Math.min(y, vw.height - m.offsetHeight - 10) + 'px';
+  }
+
+  function hitTrackVertex(sx, sy) {
+    if (!TRACK || !TRACK.pts || !TRACK.pts.length) return -1;
+    for (let i = TRACK.pts.length - 1; i >= 0; i--) {
+      const p = TRACK.pts[i];
+      const pt = project(p.lat, p.lon);
+      if (Math.hypot(pt[0] - sx, pt[1] - sy) <= 9) return i;
+    }
+    return -1;
+  }
+
   document.addEventListener('click', e => {
     if (!el('menu').contains(e.target) && e.target.id !== 'map') hideMenu();
   });
@@ -1941,6 +2082,7 @@
       el('mapsCount').textContent = n ? '(' + n + ')' : '';
     }
     refreshPoints();
+    refreshRoutes();
     refreshRefOptions();
   }
 
@@ -2159,8 +2301,16 @@
           if (!Array.isArray(ln)) continue;
           const oldPath = gs[ln[1]] || [];
           const col = (ln[2] >= 0 && cd.colors) ? (cd.colors[ln[2]] || '') : '';
-          lns.push([ln[0] === 'a' ? 'a' : 'l', gi(oldPath), ci(col), ln[3] || 0, ln[4] || '',
-                    ln[5] ? 1 : 0, (ln[6] || []).map(p => [p[0], p[1]])]);
+          const row = [ln[0] === 'a' ? 'a' : 'l', gi(oldPath), ci(col), ln[3] || 0, ln[4] || '',
+                    ln[5] ? 1 : 0, (ln[6] || []).map(p => [p[0], p[1]])];
+          if (ln[0] === 'a') {
+            row.push(Array.isArray(ln[7]) && hasLineNames(ln[7]) ? ln[7].map(s => String(s == null ? '' : s)) : []);
+            row.push(ln[8] || col || '');
+            row.push(ln[9] != null && isFinite(Number(ln[9])) ? Math.max(0, Math.min(1, Number(ln[9]))) : 0.18);
+          } else if (Array.isArray(ln[7]) && hasLineNames(ln[7])) {
+            row.push(ln[7].map(s => String(s == null ? '' : s)));
+          }
+          lns.push(row);
         }
       } else {
         const fts = L.features || [];
@@ -2182,8 +2332,16 @@
             totalPts++;
           } else {
             const col = f.color || L.color || '';
-            lns.push([f.kind === 'area' ? 'a' : 'l', gi(path), ci(col), f.width || 0, pr.name || '',
-                      pr.route ? 1 : 0, f.coords.map(p => [p[0], p[1]])]);
+            const row = [f.kind === 'area' ? 'a' : 'l', gi(path), ci(col), f.width || 0, pr.name || '',
+                      pr.route ? 1 : 0, f.coords.map(p => [p[0], p[1]])];
+            if (f.kind === 'area') {
+              row.push(Array.isArray(pr.vnames) && hasLineNames(pr.vnames) ? pr.vnames.map(s => String(s == null ? '' : s)) : []);
+              row.push(pr.fillColor || col || '');
+              row.push(pr.fillOpacity != null && isFinite(Number(pr.fillOpacity)) ? Math.max(0, Math.min(1, Number(pr.fillOpacity))) : 0.18);
+            } else if (Array.isArray(pr.vnames) && hasLineNames(pr.vnames)) {
+              row.push(pr.vnames.map(s => String(s == null ? '' : s)));
+            }
+            lns.push(row);
           }
         }
       }
@@ -2211,6 +2369,12 @@
       for (const ln of lns) {
         const path = groups[ln[1]] || [];
         const pr = { name: ln[4] || '', folder: path[path.length - 1] || '', path: path.slice(), track: ln[0] !== 'a', route: !!ln[5] };
+        if (Array.isArray(ln[7]) && hasLineNames(ln[7])) pr.vnames = ln[7].map(s => String(s == null ? '' : s));
+        if (ln[0] === 'a') {
+          pr.closed = true;
+          if (ln[8]) pr.fillColor = ln[8];
+          if (ln[9] != null && isFinite(Number(ln[9]))) pr.fillOpacity = Math.max(0, Math.min(1, Number(ln[9])));
+        }
         features.push({ kind: ln[0] === 'a' ? 'area' : 'line', coords: ln[6], color: ln[2] >= 0 ? colors[ln[2]] : '', width: ln[3] || 0, props: pr });
       }
     }
@@ -2579,6 +2743,547 @@
     'коричневый': 'Коричневые', 'белый': 'Белые', 'чёрный': 'Чёрные',
     'серый': 'Серые'
   };
+
+  /* ============================ маршруты и линии ============================ */
+  let RT_SEL = new Set();
+  let RT_DRAG = null;
+  let RT_ROWS = new Map();
+
+  function lineTypeWord(f) {
+    if (!f) return 'линия';
+    if (f.kind === 'area') return 'область';
+    if (f.props && f.props.route) return 'маршрут';
+    if (f.props && f.props.track) return 'трек';
+    return 'линия';
+  }
+
+  function lineLengthM(f) {
+    const pts = (f && f.coords) || [];
+    let len = 0;
+    for (let i = 1; i < pts.length; i++) {
+      len += Geo.haversine(pts[i - 1][1], pts[i - 1][0], pts[i][1], pts[i][0]);
+    }
+    return len;
+  }
+
+  function lineNames(f) {
+    const n = f && f.coords ? f.coords.length : 0;
+    const out = new Array(n).fill('');
+    const v = f && f.props && f.props.vnames;
+    if (Array.isArray(v)) {
+      for (let i = 0; i < n && i < v.length; i++) out[i] = String(v[i] == null ? '' : v[i]);
+    }
+    return out;
+  }
+
+  function hasLineNames(arr) {
+    return Array.isArray(arr) && arr.some(s => String(s == null ? '' : s).trim() !== '');
+  }
+
+  function setLineNamesOnFeature(f, names) {
+    if (!f) return;
+    const p = Object.assign({}, f.props || {});
+    const clean = (names || []).map(s => String(s == null ? '' : s).trim());
+    if (hasLineNames(clean)) p.vnames = clean;
+    else delete p.vnames;
+    f.props = p;
+  }
+
+  function linePath(f) {
+    const p = (f && f.props) || {};
+    if (Array.isArray(p.path) && p.path.length) return p.path.slice();
+    if (p.folder) return [String(p.folder)];
+    return [];
+  }
+
+  function compactLineIndex(L, f) {
+    const lines = L && L.cdata && L.cdata.lines;
+    if (!Array.isArray(lines) || !f) return -1;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (Array.isArray(ln) && ln[6] === f.coords) return i;
+    }
+    const pts = f.coords || [];
+    const nm = String((f.props && f.props.name) || '');
+    const kind = f.kind === 'area' ? 'a' : 'l';
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (!Array.isArray(ln) || ln[0] !== kind || String(ln[4] || '') !== nm) continue;
+      const c = ln[6] || [];
+      if (c.length !== pts.length) continue;
+      let ok = true;
+      for (let k = 0; k < pts.length; k++) {
+        if (Math.abs(Number(c[k][0]) - Number(pts[k][0])) > 1e-8 ||
+            Math.abs(Number(c[k][1]) - Number(pts[k][1])) > 1e-8) { ok = false; break; }
+      }
+      if (ok) return i;
+    }
+    return -1;
+  }
+
+  function syncLineToCompact(L, f) {
+    if (!L || !L.cdata || !f) return;
+    const idx = compactLineIndex(L, f);
+    if (idx < 0) return;
+    const ln = L.cdata.lines[idx];
+    const p = f.props || {};
+    const path = linePath(f);
+    const gs = L.cdata.groups || (L.cdata.groups = []);
+    let gi = gs.findIndex(g => (g || []).join('/') === path.join('/'));
+    if (gi < 0) { gs.push(path.slice()); gi = gs.length - 1; }
+    ln[1] = gi;
+    const col = f.color || '';
+    const cs = L.cdata.colors || (L.cdata.colors = []);
+    if (col) {
+      let ci = cs.indexOf(col);
+      if (ci < 0) { cs.push(col); ci = cs.length - 1; }
+      ln[2] = ci;
+    }
+    ln[0] = f.kind === 'area' ? 'a' : 'l';
+    ln[3] = f.width || 0;
+    ln[4] = p.name || '';
+    ln[5] = p.route ? 1 : 0;
+    ln[6] = f.coords;
+    if (f.kind === 'area') {
+      ln[7] = hasLineNames(p.vnames) ? p.vnames.map(s => String(s == null ? '' : s).trim()) : [];
+      ln[8] = p.fillColor || f.color || L.color || '';
+      ln[9] = p.fillOpacity != null && isFinite(Number(p.fillOpacity))
+        ? Math.max(0, Math.min(1, Number(p.fillOpacity))) : 0.18;
+    } else if (hasLineNames(p.vnames)) {
+      ln[7] = p.vnames.map(s => String(s == null ? '' : s).trim());
+      if (ln.length > 8) ln.length = 8;
+    } else if (ln.length > 7) {
+      ln.length = 7;
+    }
+  }
+
+  function removeLinePhysical(L, f) {
+    if (!L || !f || !Array.isArray(L.features)) return false;
+    const idx = L.features.indexOf(f);
+    if (idx < 0) return false;
+    if (L.cdata) {
+      const li = compactLineIndex(L, f);
+      if (li >= 0) L.cdata.lines.splice(li, 1);
+    }
+    L.features.splice(idx, 1);
+    if (selected === f) selected = null;
+    if (EDIT && EDIT.f === f) stopLineEdit(false);
+    touchLayer(L);
+    saveLayers();
+    if (L.heavy) { try { saveLayerFile(L); } catch (e) { /* файл занят */ } }
+    return true;
+  }
+
+  function lineClone(f, path) {
+    const p = Object.assign({}, f.props || {});
+    const pth = path ? path.slice() : linePath(f);
+    p.path = pth;
+    p.folder = pth[pth.length - 1] || '';
+    if (Array.isArray(p.vnames)) p.vnames = p.vnames.slice();
+    return {
+      kind: f.kind === 'area' ? 'area' : 'line',
+      coords: (f.coords || []).map(q => [q[0], q[1]]),
+      color: f.color || '',
+      width: f.width || 0,
+      props: p
+    };
+  }
+
+  function addLineObjectToLayer(dstL, obj) {
+    if (!dstL || !obj) return null;
+    if (dstL.cdata) {
+      addLineToLayer(dstL, obj);
+    } else {
+      if (!Array.isArray(dstL.features)) dstL.features = [];
+      dstL.features.push(obj);
+      touchLayer(dstL);
+      saveLayers();
+      if (dstL.heavy) { try { saveLayerFile(dstL); } catch (e) { /* файл занят */ } }
+    }
+    return obj;
+  }
+
+  function moveLineToLayer(srcL, f, dstL, path) {
+    if (!srcL || !f || !dstL) return false;
+    if (srcL === dstL) {
+      if (!path) return false;
+      const p = Object.assign({}, f.props || {});
+      p.path = path.slice();
+      p.folder = path[path.length - 1] || '';
+      f.props = p;
+      syncLineToCompact(srcL, f);
+      touchLayer(srcL);
+      saveLayers();
+      if (srcL.heavy) { try { saveLayerFile(srcL); } catch (e) { /* файл занят */ } }
+      return true;
+    }
+    const nf = lineClone(f, path);
+    addLineObjectToLayer(dstL, nf);
+    removeLinePhysical(srcL, f);
+    return true;
+  }
+
+  function uniqueLayerName(base) {
+    const b = String(base || 'Новый слой').trim() || 'Новый слой';
+    const names = new Set(LAYERS.map(L => String(L.name || '')));
+    if (!names.has(b)) return b;
+    for (let i = 2; i < 1000; i++) {
+      const v = b + ' (' + i + ')';
+      if (!names.has(v)) return v;
+    }
+    return b + ' ' + Date.now();
+  }
+
+  function moveLinesToNewLayer(items, name) {
+    if (!items || !items.length) return null;
+    const feats = items.map(it => lineClone(it.f, null));
+    const nl = addLayer(uniqueLayerName(name || 'Маршруты'), feats, 'AlpineView', 0);
+    for (const it of items) removeLinePhysical(it.L, it.f);
+    RT_SEL = new Set();
+    refreshLayers(); refreshPoints(); refreshRoutes();
+    dirty = true; schedule();
+    if (typeof pushUIState === 'function') pushUIState();
+    return nl;
+  }
+
+  function routeHidden(L, f) {
+    const arr = L && L.rtHid;
+    return Array.isArray(arr) && arr.length && f ? arr.indexOf(L.features.indexOf(f)) >= 0 : false;
+  }
+
+  function toggleRouteHidden(L, f) {
+    if (!L || !f) return;
+    if (!Array.isArray(L.rtHid)) L.rtHid = [];
+    const idx = L.features.indexOf(f);
+    if (idx < 0) return;
+    const p = L.rtHid.indexOf(idx);
+    if (p >= 0) L.rtHid.splice(p, 1); else L.rtHid.push(idx);
+    saveLayers();
+  }
+
+  function refreshRoutes() {
+    const box = el('routesList');
+    if (!box) return;
+    const q = String((el('rtFilter') && el('rtFilter').value) || '').toLowerCase().trim();
+    box.innerHTML = '';
+    RT_ROWS = new Map();
+    let total = 0;
+    const MAXROWS = 600;
+    for (const L of LAYERS) {
+      if (L.visible === false) continue;
+      const lines = [];
+      const feats = L.features || [];
+      for (let i = 0; i < feats.length; i++) {
+        const f = feats[i];
+        if (!f || (f.kind !== 'line' && f.kind !== 'area') || !f.coords || f.coords.length < 2) continue;
+        const nm = String((f.props && f.props.name) || '');
+        const typ = lineTypeWord(f);
+        if (q && (nm + ' ' + typ + ' ' + (L.name || '')).toLowerCase().indexOf(q) < 0) continue;
+        lines.push({ f: f, L: L, idx: i, nm: nm, typ: typ });
+      }
+      if (!lines.length) continue;
+      total += lines.length;
+      const head = document.createElement('div');
+      head.className = 'item';
+      head.style.padding = '5px 7px';
+      const hc = document.createElement('span');
+      hc.className = 'col'; hc.style.background = L.color || '#888';
+      const hn = document.createElement('span');
+      hn.className = 'nm';
+      hn.innerHTML = '<span>' + escapeHTML(L.name || 'слой') + '</span> <span class="sub">' + lines.length + '</span>';
+      head.append(hc, hn);
+      head.ondragover = ev => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; head.classList.add('drop'); };
+      head.ondragleave = () => head.classList.remove('drop');
+      head.ondrop = ev => {
+        ev.preventDefault(); ev.stopPropagation(); head.classList.remove('drop');
+        let d = null;
+        try { const raw = ev.dataTransfer.getData('application/x-alpine-line') || ev.dataTransfer.getData('text/plain'); if (raw) d = JSON.parse(raw); } catch (e) { d = null; }
+        if (!d) d = RT_DRAG;
+        RT_DRAG = null;
+        if (!d) return;
+        const srcL = LAYERS.find(x => x.id === d.lid);
+        if (!srcL) return;
+        const f = (srcL.features || [])[d.idx];
+        if (!f || (f.kind !== 'line' && f.kind !== 'area')) return;
+        if (srcL === L) { toast('Эта линия уже в этом слое'); return; }
+        if (moveLineToLayer(srcL, f, L, null)) {
+          toast('Линия перенесена в слой «' + (L.name || '') + '»');
+          refreshLayers(); refreshPoints(); refreshRoutes(); dirty = true; schedule();
+        }
+      };
+      box.appendChild(head);
+      const shown = lines.slice(0, MAXROWS);
+      for (const it of shown) {
+        const key = L.id + '|' + it.idx;
+        RT_ROWS.set(key, it);
+        const d = document.createElement('div');
+        d.className = 'item' + (it.f === selected ? ' sel' : '') + (routeHidden(L, it.f) ? ' off' : '');
+        d.style.marginLeft = '14px';
+        d.draggable = true;
+        const chk = document.createElement('input');
+        chk.type = 'checkbox'; chk.className = 'rt-chk'; chk.checked = RT_SEL.has(key);
+        chk.onclick = ev => ev.stopPropagation();
+        chk.onchange = () => { if (chk.checked) RT_SEL.add(key); else RT_SEL.delete(key); };
+        const col = document.createElement('span');
+        col.className = 'col';
+        col.style.background = it.f.color || L.lineColor || L.color || '#888';
+        const nm = document.createElement('span');
+        nm.className = 'nm';
+        nm.innerHTML = escapeHTML(it.nm || '(без названия)') +
+          ' <span class="sub">· ' + escapeHTML(it.typ) + ' · ' + escapeHTML(fmtDist(lineLengthM(it.f))) +
+          ' · ' + it.f.coords.length + ' тчк</span>';
+        const eye = document.createElement('button');
+        eye.className = 'eye';
+        eye.textContent = routeHidden(L, it.f) ? '○' : '●';
+        eye.title = routeHidden(L, it.f) ? 'Показать на карте' : 'Скрыть на карте';
+        eye.onclick = ev => { ev.stopPropagation(); toggleRouteHidden(L, it.f); refreshRoutes(); dirty = true; schedule(); };
+        const del = document.createElement('button');
+        del.className = 'mini'; del.title = 'Удалить линию'; del.textContent = '✕';
+        del.onclick = ev => {
+          ev.stopPropagation();
+          if (!confirm('Удалить «' + (it.nm || it.typ) + '» из слоя «' + (L.name || '') + '»?')) return;
+          if (removeLinePhysical(L, it.f)) {
+            refreshLayers(); refreshPoints(); refreshRoutes(); dirty = true; schedule();
+            toast('Удалено из файла слоя');
+          }
+        };
+        d.ondragstart = ev => {
+          const payload = { lid: L.id, idx: it.idx };
+          RT_DRAG = payload;
+          try {
+            const js = JSON.stringify(payload);
+            ev.dataTransfer.setData('application/x-alpine-line', js);
+            ev.dataTransfer.setData('text/plain', js);
+            ev.dataTransfer.effectAllowed = 'move';
+          } catch (e) { /* RT_DRAG */ }
+        };
+        d.ondragend = () => { setTimeout(() => { RT_DRAG = null; }, 0); };
+        d.onclick = () => {
+          selected = it.f;
+          fitBounds(it.f.coords);
+          dirty = true; schedule();
+          showFeature(it.f, L);
+          refreshRoutes();
+        };
+        d.append(chk, col, nm, eye, del);
+        box.appendChild(d);
+      }
+      if (lines.length > shown.length) {
+        const more = document.createElement('div');
+        more.className = 'item'; more.style.marginLeft = '14px';
+        more.innerHTML = '<span class="sub">… ещё ' + (lines.length - shown.length) + ' — уточните фильтр</span>';
+        box.appendChild(more);
+      }
+    }
+    if (el('rtCount')) el('rtCount').textContent = total ? '(' + total + ')' : '';
+    if (!total) {
+      box.innerHTML = q ? '<div class="empty">Ничего не найдено по «' + escapeHTML(q) + '»</div>'
+                        : '<div class="empty">Маршрутов и линий в видимых слоях нет</div>';
+    }
+  }
+
+  function bindRoutesTab() {
+    if (el('rtFilter')) el('rtFilter').oninput = refreshRoutes;
+    if (el('rtToLayer')) el('rtToLayer').onclick = () => {
+      const items = [];
+      for (const key of [...RT_SEL]) {
+        const it = RT_ROWS.get(key);
+        if (it) items.push(it);
+      }
+      if (!items.length) { toast('Отметьте маршруты или линии', true); return; }
+      inputDialog('Новый слой для маршрутов', 'Маршруты', v => {
+        const nm = String(v == null ? '' : v).trim();
+        if (!nm) return;
+        const nl = moveLinesToNewLayer(items, nm);
+        if (nl) toast('Перенесено в слой «' + nl.name + '»: ' + items.length);
+      });
+    };
+    if (el('rtDelete')) el('rtDelete').onclick = () => {
+      const items = [];
+      for (const key of [...RT_SEL]) {
+        const it = RT_ROWS.get(key);
+        if (it) items.push(it);
+      }
+      if (!items.length) { toast('Отметьте маршруты или линии', true); return; }
+      if (!confirm('Удалить выбранные линии (' + items.length + ') физически из файлов слоёв?')) return;
+      let n = 0;
+      for (const it of items) if (removeLinePhysical(it.L, it.f)) n++;
+      RT_SEL = new Set();
+      refreshLayers(); refreshPoints(); refreshRoutes(); dirty = true; schedule();
+      if (typeof pushUIState === 'function') pushUIState();
+      toast('Удалено линий: ' + n);
+    };
+  }
+
+  /* ============================ проверка дубликатов ============================ */
+  function dupNormName(s) {
+    return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().toLowerCase().replace(/ё/g, 'е');
+  }
+  function dupCoordKey(lon, lat) {
+    return Number(lon).toFixed(6) + ',' + Number(lat).toFixed(6);
+  }
+  function dupLineKey(f) {
+    return (f.coords || []).map(p => Number(p[0]).toFixed(6) + ',' + Number(p[1]).toFixed(6)).join(';');
+  }
+
+  function collectDuplicates() {
+    const pointFirst = new Map();
+    const lineFirst = new Map();
+    const groups = [];
+    const dupPoints = [];
+    const dupLines = [];
+    let pointsInvisible = 0;
+
+    const addDup = (bucket, map, key, item, info) => {
+      if (map.has(key)) {
+        const first = map.get(key);
+        bucket.push(item);
+        const g = groups.find(x => x.kind === item.kind && x.key === key);
+        if (g) g.dups.push(item);
+        else groups.push({ kind: item.kind, key: key, name: info.name, first: first, dups: [item] });
+      } else {
+        map.set(key, item);
+      }
+    };
+
+    for (const L of LAYERS) {
+      if (L.visible === false) continue;
+      const cd = L.cdata;
+      if (cd) {
+        const delSet = new Set(PT_DEL[L.id] || []);
+        for (let i = 0; i < cd.n; i++) {
+          if (delSet.has(i)) continue;
+          const lon = cd.lon[i], lat = cd.lat[i];
+          if (!isFinite(lon) || !isFinite(lat)) continue;
+          const nm = cd.pn ? (cd.pn[i] || '') : '';
+          const key = dupNormName(nm) + '|' + dupCoordKey(lon, lat);
+          const path = (cd.groups && cd.groups[cd.gi[i]]) || [];
+          const item = { kind: 'point', L: L, idx: i, nm: nm, lon: lon, lat: lat, path: path.slice() };
+          addDup(dupPoints, pointFirst, key, item, { name: nm });
+        }
+        for (const f of (L.features || [])) {
+          if (!f || (f.kind !== 'line' && f.kind !== 'area') || !f.coords || f.coords.length < 2) continue;
+          if (routeHidden(L, f)) continue;
+          const nm = (f.props && f.props.name) || '';
+          const key = f.kind + '|' + dupNormName(nm) + '|' + dupLineKey(f);
+          const item = { kind: 'line', L: L, f: f, nm: nm, ft: lineTypeWord(f) };
+          addDup(dupLines, lineFirst, key, item, { name: nm });
+        }
+        continue;
+      }
+      const feats = L.features || [];
+      for (let i = 0; i < feats.length; i++) {
+        const f = feats[i];
+        if (!f || !f.coords) continue;
+        if (f.kind === 'point') {
+          const lon = f.coords[0], lat = f.coords[1];
+          if (!isFinite(lon) || !isFinite(lat)) continue;
+          const nm = (f.props && f.props.name) || '';
+          const key = dupNormName(nm) + '|' + dupCoordKey(lon, lat);
+          const path = (f.props && Array.isArray(f.props.path)) ? f.props.path.slice() : ((f.props && f.props.folder) ? [f.props.folder] : []);
+          const item = { kind: 'point', L: L, idx: i, f: f, nm: nm, lon: lon, lat: lat, path: path };
+          addDup(dupPoints, pointFirst, key, item, { name: nm });
+        } else if (f.kind === 'line' || f.kind === 'area') {
+          if (f.coords.length < 2 || routeHidden(L, f)) continue;
+          const nm = (f.props && f.props.name) || '';
+          const key = f.kind + '|' + dupNormName(nm) + '|' + dupLineKey(f);
+          const item = { kind: 'line', L: L, f: f, nm: nm, ft: lineTypeWord(f) };
+          addDup(dupLines, lineFirst, key, item, { name: nm });
+        }
+      }
+    }
+    return { points: dupPoints, lines: dupLines, groups: groups };
+  }
+
+  function dupPointClone(item) {
+    const L = item.L;
+    if (L.cdata) {
+      const cd = L.cdata, i = item.idx;
+      const pr = { name: item.nm || '', desc: (cd.pd && cd.pd[i]) || '',
+        path: (item.path || []).slice(), folder: (item.path || [])[item.path.length - 1] || '' };
+      const alt = cd.alt ? cd.alt[i] : NaN;
+      if (isFinite(alt)) pr.ele = alt;
+      const col = (cd.colors && cd.ci[i] >= 0 ? cd.colors[cd.ci[i]] : '') || L.color || '';
+      return { kind: 'point', coords: [item.lon, item.lat], color: col, props: pr };
+    }
+    const f = item.f;
+    const pr = Object.assign({}, (f && f.props) || {});
+    if (Array.isArray(pr.path)) pr.path = pr.path.slice();
+    return { kind: 'point', coords: [item.lon, item.lat], color: (f && f.color) || L.color || '', props: pr };
+  }
+
+  function deleteDuplicateItems(dup, extractOnly) {
+    const newFeats = [];
+    if (extractOnly) {
+      for (const it of dup.points) newFeats.push(dupPointClone(it));
+      for (const it of dup.lines) newFeats.push(lineClone(it.f, null));
+    }
+    let newLayer = null;
+    if (newFeats.length) newLayer = addLayer(uniqueLayerName('Дубликаты'), newFeats, 'AlpineView', 0);
+
+    const ptsByLayer = new Map();
+    for (const it of dup.points) {
+      const k = it.L.id;
+      let rec = ptsByLayer.get(k);
+      if (!rec) { rec = { L: it.L, idxs: [] }; ptsByLayer.set(k, rec); }
+      rec.idxs.push(it.idx);
+    }
+    let nPts = 0;
+    for (const rec of ptsByLayer.values()) nPts += ptPhysicalDelete(rec.L, rec.idxs);
+    let nLines = 0;
+    for (const it of dup.lines) if (removeLinePhysical(it.L, it.f)) nLines++;
+    RT_SEL = new Set();
+    refreshLayers(); refreshPoints(); refreshRoutes(); dirty = true; schedule();
+    if (typeof pushUIState === 'function') pushUIState();
+    if (extractOnly) {
+      toast('Дубликаты перенесены в слой «' + (newLayer ? newLayer.name : 'Дубликаты') + '»: точек ' + dup.points.length + ', линий ' + dup.lines.length);
+    } else {
+      toast('Удалено из файлов слоёв: точек ' + nPts + ', линий ' + nLines);
+    }
+  }
+
+  async function openDuplicatesDialog() {
+    try { await restoreLayers(); } catch (e) { /* работаем с загруженным */ }
+    const dup = collectDuplicates();
+    if (!dup.points.length && !dup.lines.length) {
+      openModal('Проверка дубликатов',
+        '<p>В отображаемых слоях дубликатов точек и линий по наименованию и координатам не найдено.</p>',
+        [{ label: 'Закрыть', cls: 'primary' }]).show();
+      return;
+    }
+    const nameOf = it => it.nm ? '«' + escapeHTML(it.nm) + '»' : '(без названия)';
+    let list = '';
+    for (const g of dup.groups.slice(0, 60)) {
+      const it = g.first;
+      const what = g.kind === 'point'
+        ? 'точка ' + dupCoordKey(it.lon, it.lat)
+        : it.ft + ' · точек ' + it.f.coords.length;
+      list += '<div style="padding:3px 0;border-bottom:1px solid var(--line)">' +
+        '<b>' + nameOf(it) + '</b> <span class="sub" style="color:var(--muted)">· ' + escapeHTML(what) +
+        ' · копий: ' + (g.dups.length + 1) + '</span></div>';
+    }
+    if (dup.groups.length > 60) list += '<div class="hint">… и ещё ' + (dup.groups.length - 60) + ' групп</div>';
+    const body = '<div class="hint">Проверены только слои, отображённые во вкладке «Основная». ' +
+      'Сравнение идёт по наименованию и координатам; в каждой группе остаётся первая копия.</div>' +
+      '<div class="block"><b>Найдено:</b> точек-дубликатов ' + dup.points.length + ', линий-дубликатов ' + dup.lines.length + '</div>' +
+      '<div style="max-height:230px;overflow:auto;margin:8px 0;border:1px solid var(--line);border-radius:6px;padding:5px 8px">' + list + '</div>' +
+      '<div class="hint">«Удалить» — физически убрать дубликаты из файлов исходных слоёв. ' +
+      '«Выделить в отдельный слой» — физически перенести дубликаты в новый слой «Дубликаты».</div>';
+    const m = openModal('Проверка дубликатов', body, [
+      { label: 'Отмена', onclick: close => close() },
+      { label: 'Выделить в отдельный слой', onclick: close => {
+          close();
+          deleteDuplicateItems(dup, true);
+      } },
+      { label: 'Удалить дубликаты', cls: 'danger', onclick: close => {
+          close();
+          const total = dup.points.length + dup.lines.length;
+          if (!confirm('Физически удалить дубликаты из файлов слоёв? Будет удалено объектов: ' + total + '.')) return;
+          deleteDuplicateItems(dup, false);
+      } }
+    ]);
+    m.show();
+  }
 
   function ptIdxOf(f) { return (f && f._idx != null) ? f._idx : (f ? f.i : -1); }
 
@@ -3874,14 +4579,28 @@
 
   function showFeature(f, L) {
     if (!f || !f.coords || f.coords.length < 2) return;
-    const lat = f.coords[1], lon = f.coords[0];
+    const isLine = (f.kind === 'line' || f.kind === 'area');
+    let lat, lon;
+    if (isLine) {
+      const c0 = f.coords[0] || [0, 0];
+      lat = Number(c0[1]); lon = Number(c0[0]);
+    } else {
+      lat = Number(f.coords[1]); lon = Number(f.coords[0]);
+    }
+    if (!isFinite(lat) || !isFinite(lon)) return;
     const p = f.props || {};
     const rows = [];
     rows.push('<div class="mfield"><span>Координаты</span><div class="coords">' + escapeHTML(Geo.formatXY(lat, lon, ST)) + '</div></div>');
-    if (p.track && f.coords.length > 1) {
-      let len = 0;
-      for (let i = 1; i < f.coords.length; i++) len += Geo.haversine(f.coords[i - 1][1], f.coords[i - 1][0], f.coords[i][1], f.coords[i][0]);
+    if ((f.kind === 'line' || f.kind === 'area') && f.coords.length > 1) {
+      const len = lineLengthM(f);
       rows.push('<div class="mfield"><span>Длина</span><div>' + fmtDist(len) + ', точек: ' + f.coords.length + '</div></div>');
+      rows.push('<div class="mfield"><span>Тип</span><div>' + escapeHTML(lineTypeWord(f)) + '</div></div>');
+      const vn = lineNames(f);
+      const named = vn.map((nm, i) => nm ? (i + 1) + '. ' + nm : '').filter(Boolean);
+      if (named.length) {
+        rows.push('<div class="mfield"><span>Точки с названиями</span><div>' +
+          escapeHTML(named.slice(0, 20).join(', ')) + (named.length > 20 ? '…' : '') + '</div></div>');
+      }
     }
     if (p.ele != null && p.ele !== '') rows.push('<div class="mfield"><span>Высота</span><div>' + p.ele + ' м</div></div>');
     if (p.time) rows.push('<div class="mfield"><span>Время</span><div>' + escapeHTML(p.time) + '</div></div>');
@@ -3960,7 +4679,8 @@
       },
       { label: 'Закрыть', cls: 'primary', onclick: close => close() }
     );
-    const m = openModal(p.name || 'Точка', rows.join(''), btns, {
+    const title = p.name || ((f.kind === 'line' || f.kind === 'area') ? lineTypeWord(f) : 'Точка');
+    const m = openModal(title, rows.join(''), btns, {
       dock: 'right',
       onClose: () => { selected = null; dirty = true; schedule(); }
     });
@@ -4244,10 +4964,17 @@
     const groups = c.groups;
     for (const ln of c.lines) {
       const path = groups[ln[1]] || [];
+      const pr = { name: ln[4] || '', folder: path[path.length - 1] || '', path: path, track: ln[0] !== 'a', route: !!ln[5] };
+      if (Array.isArray(ln[7]) && hasLineNames(ln[7])) pr.vnames = ln[7].map(s => String(s == null ? '' : s));
+      if (ln[0] === 'a') {
+        pr.closed = true;
+        if (ln.length > 8 && ln[8]) pr.fillColor = String(ln[8]);
+        if (ln.length > 9 && ln[9] != null && isFinite(Number(ln[9]))) pr.fillOpacity = Math.max(0, Math.min(1, Number(ln[9])));
+      }
       out.push({
         kind: ln[0] === 'a' ? 'area' : 'line', coords: ln[6] || [],
         color: ln[2] >= 0 ? c.colors[ln[2]] : '', width: ln[3] || 0,
-        props: { name: ln[4] || '', folder: path[path.length - 1] || '', path: path, track: ln[0] !== 'a', route: !!ln[5] }
+        props: pr
       });
     }
     out.cdata = c;
@@ -4508,10 +5235,14 @@
       });
       if (pointsOnly) continue;
       for (const f of L.features) {
-        if (f.kind !== 'line' || !f.coords || f.coords.length < 2) continue;
+        if ((f.kind !== 'line' && f.kind !== 'area') || !f.coords || f.coords.length < 2) continue;
         const p = f.props || {};
         out.push(' <trk><name>' + xmlEsc(p.name || L.name) + '</name><trkseg>');
-        for (const c of f.coords) out.push('  <trkpt lat="' + c[1].toFixed(7) + '" lon="' + c[0].toFixed(7) + '"/>');
+        for (const c of f.coords) out.push('  <trkpt lat="' + Number(c[1]).toFixed(7) + '" lon="' + Number(c[0]).toFixed(7) + '"/>');
+        if (f.kind === 'area') {
+          const c0 = f.coords[0];
+          out.push('  <trkpt lat="' + Number(c0[1]).toFixed(7) + '" lon="' + Number(c0[0]).toFixed(7) + '"/>');
+        }
         out.push(' </trkseg></trk>');
       }
     }
@@ -4584,9 +5315,18 @@
         out.push('  <Placemark><name>' + xmlEsc(p.name || L.name) + '</name>');
         const st = styleFor(p.color || f.color || '');
         if (st) out.push('    <styleUrl>' + st + '</styleUrl>');
-        out.push('    <LineString><tessellate>1</tessellate><coordinates>' +
-          f.coords.map(c => Number(c[0]).toFixed(7) + ',' + Number(c[1]).toFixed(7) + ',0').join(' ') +
-          '</coordinates></LineString></Placemark>');
+        if (f.kind === 'area') {
+          const ring = f.coords.slice();
+          const c0 = ring[0];
+          if (c0) ring.push([c0[0], c0[1]]);
+          out.push('    <Polygon><outerBoundaryIs><LinearRing><coordinates>' +
+            ring.map(c => Number(c[0]).toFixed(7) + ',' + Number(c[1]).toFixed(7) + ',0').join(' ') +
+            '</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>');
+        } else {
+          out.push('    <LineString><tessellate>1</tessellate><coordinates>' +
+            f.coords.map(c => Number(c[0]).toFixed(7) + ',' + Number(c[1]).toFixed(7) + ',0').join(' ') +
+            '</coordinates></LineString></Placemark>');
+        }
       }
       out.push('</Folder>');
     }
@@ -5362,13 +6102,13 @@
   function showGuide() {
     showDoc('Инструкция',
       '<h3>1. Как устроено окно</h3>' +
-      '<p>Слева — панель со вкладками «Основная», «Точки», «Настройки». Справа — карта. ' +
+      '<p>Слева — панель со вкладками «Основная», «Точки», «Маршруты», «Настройки». Справа — карта. ' +
       'Внизу — панель состояния: координаты курсора, высота, масштаб, процент загруженных тайлов карты. ' +
       'Слева над картой — масштабная линейка.</p>' +
 
       '<h3>2. Карта и масштаб</h3>' +
       '<p>Колесо мыши — приблизить или отдалить. Зажать левую кнопку и тянуть — двигать карту. ' +
-      'Клавиши <b>+</b> и <b>−</b> тоже меняют масштаб. Кнопка <b>⊕</b> возвращает вид в центр.</p>' +
+      'Клавиши <b>+</b> и <b>−</b> тоже меняют масштаб, двойной щелчок приближает выбранное место.</p>' +
       '<p>Подложка включается и выключается в меню «Меню ▾ → Подложка OSM: вкл/выкл». ' +
       'Свои карты (MBTiles) добавляются кнопкой «Импортировать» и включаются кружком в списке.</p>' +
 
@@ -5391,17 +6131,29 @@
       '<h3>5. Точки</h3>' +
       '<p>Новая точка: правый клик по карте → <b>«Создать точку здесь»</b>. В окне задаются координаты, ' +
       'название, описание и высота. Вкладка «Точки» — список по папкам: нажатие на точку переводит к ней на карте, ' +
-      'двойное нажатие открывает карточку. Точки можно перетаскивать между папками, скрывать и удалять.</p>' +
+      'двойное нажатие открывает карточку. Точки и папки можно перетаскивать между папками и слоями, скрывать и удалять; ' +
+      'перенос и удаление физически меняют файл слоя. Скрытые в «Основной» слои во вкладке «Точки» не показываются.</p>' +
 
-      '<h3>6. Маршруты</h3>' +
-      '<p>Меню <b>«Инструменты ▾ → Маршрут»</b>. В открывшейся панели задайте название, цвет, стиль линии, толщину ' +
+      '<h3>6. Маршруты, линии и области</h3>' +
+      '<p>Меню <b>«Инструменты ▾ → Маршрут»</b> — рисование маршрута, <b>«Инструменты ▾ → Область»</b> — замкнутая область. ' +
+      'В панели задайте название, цвет линии, стиль/толщину, для области — цвет заливки и её прозрачность, ' +
       'и куда сохранить — в новый слой-файл или в существующий слой.</p>' +
       '<ul>' +
-      '<li><b>ЛКМ</b> — поставить точку маршрута;</li>' +
+      '<li><b>ЛКМ</b> — поставить точку (вершину) маршрута или области;</li>' +
       '<li><b>Shift + ЛКМ</b> — двигать карту, не добавляя точек;</li>' +
       '<li><b>«Отменить последнее»</b> — убрать последнюю точку (можно до нуля);</li>' +
-      '<li><b>«Завершить»</b> — сохранить маршрут, <b>«Отмена»</b> или <b>Esc</b> — выйти без сохранения.</li>' +
+      '<li><b>«+ Точка с названием…»</b> — добавить точку с координатами и именем; названия также можно вписать в списке «Точки маршрута — названия»;</li>' +
+      '<li><b>ПКМ по вершине</b> в режиме правки или рисования — меню «Задать имя» / «Удалить» (удаляется только эта вершина, не весь маршрут);</li>' +
+      '<li><b>«Завершить»</b> — сохранить маршрут/область, <b>«Отмена»</b> или <b>Esc</b> — выйти без сохранения.</li>' +
       '</ul>' +
+      '<p>Область замыкается автоматически, если кликнуть по её первой вершине, либо при нажатии <b>«Сохранить»</b> в правке: ' +
+      'контур замыкается от последней вершины к первой по прямой линии. В правке области можно менять цвет линии, цвет заливки и её прозрачность. ' +
+      'Клик по маршруту, линии или области на карте сразу открывает справа карточку с координатами, длиной, типом и названными точками.</p>' +
+      '<p>Вкладка <b>«Маршруты»</b> показывает маршруты, треки, линии и области по слоям. Отметьте строки и нажмите ' +
+      '<b>«В новый слой…»</b>, перетащите строку на название слоя или удалите объект. Перенос и удаление физически меняют файлы слоёв.</p>' +
+      '<p>В меню <b>«Инструменты ▾»</b> также есть <b>«Объединить слои в один…»</b> и <b>«Проверка дубликатов»</b>: ' +
+      'проверяются видимые слои по наименованию и координатам; найденные дубликаты можно физически удалить из файлов слоёв ' +
+      'или физически перенести в отдельный слой «Дубликаты».</p>' +
 
       '<h3>7. Поиск</h3>' +
       '<p>Строка поиска вверху (или <b>Ctrl+F</b>) ищет точку по названию. На вкладке «Основная» есть ' +
@@ -5419,7 +6171,7 @@
       '<h3>10. Горячие клавиши</h3>' +
       '<ul>' +
       '<li><b>+</b>, <b>−</b> — масштаб; <b>Esc</b> — закрыть окно, меню, отменить маршрут;</li>' +
-      '<li><b>Ctrl+F</b> — поиск точки; <b>ПКМ</b> по карте — меню действий с местом.</li>' +
+      '<li><b>Ctrl+F</b> — поиск точки; <b>ПКМ</b> по карте — меню действий с местом, ПКМ по вершине маршрута — меню вершины.</li>' +
       '</ul>');
   }
 
@@ -5427,29 +6179,37 @@
     showDoc('Функционал',
       '<h3>Карты</h3>' +
       '<ul>' +
-      '<li>Онлайн-подложки: OpenStreetMap, Яндекс, спутник Esri, топо, CyclOSM — с переключением на лету.</li>' +
+      '<li>Подложка OpenStreetMap (включается в меню «Меню ▾ → Подложка OSM: вкл/выкл»).</li>' +
       '<li>Свои карты MBTiles (в том числе большие, добавляются без копирования).</li>' +
       '<li>Тайлы кэшируются на диск: уже просмотренные места открываются мгновенно и работают без сети.</li>' +
-      '<li>Офлайн-загрузка выбранной области на нужные масштабы.</li>' +
       '</ul>' +
 
       '<h3>Точки</h3>' +
       '<ul>' +
-      '<li>Импорт GPX, KML, KMZ, CSV, TXT, LDK (AlpineQuest). Слои на сотни тысяч точек.</li>' +
-      '<li>Папки, цвета, переименование, скрытие, удаление, перетаскивание.</li>' +
+      '<li>Импорт GPX, KML, KMZ, CSV, TSV, TXT, LDK и RTE (AlpineQuest). Слои на сотни тысяч точек.</li>' +
+      '<li>Папки, цвета, переименование, скрытие, удаление, перетаскивание; перенос и удаление физически меняют файл слоя.</li>' +
       '<li>Создание точки на карте, карточка с координатами, описанием и высотой.</li>' +
       '<li>Размер значков подстраивается: вблизи точки крупнее, вдали мельче.</li>' +
       '</ul>' +
 
-      '<h3>Маршруты и линии</h3>' +
+      '<h3>Маршруты, линии и области</h3>' +
       '<ul>' +
-      '<li>Рисование маршрута мышью, отмена последней точки, сохранение в новый или существующий слой.</li>' +
+      '<li>Меню «Инструменты ▾ → Маршрут» и «Инструменты ▾ → Область»: рисование по точкам, отмена последней точки, сохранение в новый или существующий слой.</li>' +
+      '<li>Названия точек маршрута: список в панели рисования/правки, кнопка «+ Точка с названием…», ПКМ по вершине — «Задать имя» или «Удалить» (вершину).</li>' +
+      '<li>Область замыкается кликом по первой вершине или кнопкой «Сохранить» в правке; настраиваются цвет линии, цвет заливки и прозрачность заливки.</li>' +
+      '<li>Клик по маршруту, линии или области на карте сразу открывает справа карточку с длиной, типом и названными точками.</li>' +
+      '<li>Вкладка «Маршруты»: список маршрутов, треков, линий и областей по слоям; перенос в новый слой, перетаскивание на слой, скрытие и удаление.</li>' +
       '<li>Стиль линий на каждый файл отдельно: сплошная, пунктиры, толщина, цвет.</li>' +
+      '</ul>' +
+      '<h3>Инструменты</h3>' +
+      '<ul>' +
+      '<li>Объединение слоёв в один с сохранением или удалением исходных слоёв.</li>' +
+      '<li>Проверка дубликатов точек и линий по наименованию и координатам во всех отображаемых слоях: удалить физически из файлов или выделить в отдельный слой «Дубликаты».</li>' +
       '</ul>' +
 
       '<h3>Координаты и измерения</h3>' +
       '<ul>' +
-      '<li>СК-42 (Гаусс-Крюгер), UTM, МГБ, WGS-84 — с выбором зоны.</li>' +
+      '<li>СК-42 (Гаусс-Крюгер), UTM, МСК, WGS-84 — с выбором зоны.</li>' +
       '<li>Координаты курсора и центра, высота из открытых данных SRTM/Copernicus.</li>' +
       '<li>Кольца дальности, азимут и расстояние до цели, координатная сетка.</li>' +
       '<li>Поиск квадрата 1×1 км и переход к координатам.</li>' +
@@ -5457,7 +6217,7 @@
 
       '<h3>Файлы</h3>' +
       '<ul>' +
-      '<li>Экспорт KML и GPX: всё, только точки, выбранные слои или каждый слой отдельно.</li>' +
+      '<li>Экспорт KML и GPX: всё, только точки, выбранные слои или каждый слой отдельно; области выгружаются в KML полигонами.</li>' +
       '<li>Проект <b>.avp</b> — сжатая и закрытая копия всей обстановки; прогресс сборки и записи.</li>' +
       '<li>Открытие проекта восстанавливает слои, настройки, карты и положение вида.</li>' +
       '</ul>');
@@ -5465,6 +6225,23 @@
 
   function showChanges() {
     showDoc('Изменения',
+      '<h3>Версия 1.0.0</h3>' +
+      '<p class="about-note">Добавлено</p>' +
+      '<ul>' +
+      '<li>Отдельная вкладка «Маршруты»: список маршрутов, треков, линий и областей по слоям, перенос в отдельный слой, перетаскивание на слой, скрытие и удаление.</li>' +
+      '<li>Инструмент «Область» в меню «Инструменты»: замкнутый контур, настройка цвета линии, цвета заливки и прозрачности заливки; область замыкается кликом по первой вершине или кнопкой «Сохранить» в правке.</li>' +
+      '<li>Проверка дубликатов в меню «Инструменты»: поиск дубликатов точек и линий по наименованию и координатам в видимых слоях с физическим удалением из файлов слоёв или выделением в отдельный слой.</li>' +
+      '<li>Названия точек маршрута при рисовании и правке: список с полями названий, добавление точки с названием, названия сохраняются в файле слоя и показываются на карте и в карточке.</li>' +
+      '<li>ПКМ по вершине маршрута — контекстное меню «Задать имя» и «Удалить» (удаляется только вершина).</li>' +
+      '<li>Одиночный клик по маршруту, линии или области на карте сразу открывает справа карточку трека.</li>' +
+      '</ul>' +
+      '<p class="about-note">Исправлено и обновлено</p>' +
+      '<ul>' +
+      '<li>Вкладка «Точки»: исправлено перетаскивание точек в окне Tauri, перенос и удаление физически меняют файл слоя, скрытые в «Основной» слои не показываются.</li>' +
+      '<li>Добавлен импорт маршрутов AlpineQuest (.rte).</li>' +
+      '<li>Описание программы, инструкция и раздел «Функционал» приведены в соответствие с фактическими возможностями.</li>' +
+      '</ul>' +
+
       '<h3>Версия 0.87</h3>' +
       '<p class="about-note">Исправлено</p>' +
       '<ul>' +
@@ -5510,7 +6287,7 @@
       '<li>Импорт GPX, KML, KMZ, CSV, TXT, LDK; слои на сотни тысяч точек.</li>' +
       '<li>Точки, папки, цвета, переименование, скрытие, удаление, перетаскивание.</li>' +
       '<li>Маршруты: рисование, стиль линий для каждого файла.</li>' +
-      '<li>Координаты СК-42, UTM, МГБ, WGS-84; высота; цель; кольца; сетка.</li>' +
+      '<li>Координаты СК-42, UTM, МСК, WGS-84; высота; цель; кольца; сетка.</li>' +
       '<li>Поиск точек по названию, папке и цвету; поиск квадрата.</li>' +
       '<li>Экспорт KML и GPX; проект .avp со сжатием и шифрованием.</li>' +
       '</ul>');
@@ -5549,8 +6326,8 @@
       '<h3>Автор идеи программы</h3>' +
       '<p>Telegram: <b>@edentorum</b></p>' +
 
-      '<p class="about-note">Программа просматривает карты и файлы точек, треков и маршрутов на компьютере. ' +
-      'Файлы, которые вы открываете, остаются вашими.</p>');
+      '<p class="about-note">Программа просматривает карты и файлы точек, треков, маршрутов и областей на компьютере, ' +
+      'импортирует GPX, KML, KMZ, CSV, TXT, LDK и RTE. Файлы, которые вы открываете, остаются вашими.</p>');
   }
 
   /* ============================ правка маршрута ============================ */
@@ -5589,10 +6366,119 @@
     return best;
   }
 
+  function vertexNameDialog(onOk) {
+    const lat = Number(view.lat) || 0, lon = Number(view.lon) || 0;
+    const body = '<div class="mfield"><span>Название точки</span><input id="vpName" placeholder="например: родник, поворот"></div>' +
+      '<div class="mfield"><span>Широта</span><input id="vpLat" value="' + lat.toFixed(6) + '"></div>' +
+      '<div class="mfield"><span>Долгота</span><input id="vpLon" value="' + lon.toFixed(6) + '"></div>' +
+      '<div class="hint">Координаты — WGS-84 (как в файлах GPX/KML). Точка добавится в конец маршрута.</div>';
+    const m = openModal('Точка с названием', body, [
+      { label: 'Отмена', onclick: close => close() },
+      { label: 'Добавить', cls: 'primary', onclick: close => {
+          const nm = String(el('vpName').value || '').replace(/\s+/g, ' ').trim();
+          if (!nm) { toast('Введите название точки', true); return; }
+          const la = parseFloat(String(el('vpLat').value || '').replace(',', '.'));
+          const lo = parseFloat(String(el('vpLon').value || '').replace(',', '.'));
+          if (!isFinite(la) || !isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
+            toast('Неверные координаты', true); return;
+          }
+          close();
+          onOk({ lat: la, lon: lo, name: nm });
+      } }
+    ]);
+    m.show();
+    setTimeout(() => { const i = el('vpName'); if (i) i.focus(); }, 60);
+  }
+
+  function refreshTrackPointsList() {
+    const box = el('trkPointsList');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!TRACK || !TRACK.pts.length) {
+      box.innerHTML = '<div class="hint">Точек пока нет. Кликните по карте или нажмите «+ Точка с названием…».</div>';
+      return;
+    }
+    TRACK.pts.forEach((p, i) => {
+      const row = document.createElement('div');
+      row.className = 'vname-row';
+      const num = document.createElement('span');
+      num.className = 'vnum'; num.textContent = (i + 1) + '.';
+      const coord = document.createElement('span');
+      coord.className = 'vcoord';
+      coord.textContent = p.lat.toFixed(4) + ', ' + p.lon.toFixed(4);
+      const inp = document.createElement('input');
+      inp.value = p.name || '';
+      inp.placeholder = 'название';
+      inp.oninput = () => { p.name = inp.value; };
+      const del = document.createElement('button');
+      del.textContent = '✕'; del.title = 'Убрать точку из маршрута';
+      del.onclick = () => {
+        if (!TRACK) return;
+        TRACK.pts.splice(i, 1);
+        const c = el('trkCount');
+        if (c) c.textContent = 'Точек: ' + TRACK.pts.length;
+        refreshTrackPointsList();
+        dirty = true; schedule();
+      };
+      row.append(num, coord, inp, del);
+      box.appendChild(row);
+    });
+  }
+
+  function refreshEditPointsList() {
+    const box = el('editPointsList');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!EDIT) { box.innerHTML = '<div class="hint">Правка не активна.</div>'; return; }
+    const pts = EDIT.f.coords;
+    if (!Array.isArray(EDIT.names)) EDIT.names = lineNames(EDIT.f);
+    while (EDIT.names.length < pts.length) EDIT.names.push('');
+    EDIT.names.length = pts.length;
+    pts.forEach((p, i) => {
+      const row = document.createElement('div');
+      row.className = 'vname-row';
+      const num = document.createElement('span');
+      num.className = 'vnum'; num.textContent = (i + 1) + '.';
+      const coord = document.createElement('span');
+      coord.className = 'vcoord';
+      coord.textContent = p[1].toFixed(4) + ', ' + p[0].toFixed(4);
+      const inp = document.createElement('input');
+      inp.value = EDIT.names[i] || '';
+      inp.placeholder = 'название';
+      inp.oninput = () => { EDIT.names[i] = inp.value; };
+      const del = document.createElement('button');
+      del.textContent = '✕'; del.title = 'Удалить вершину';
+      del.onclick = () => {
+        if (!EDIT || EDIT.f.coords.length <= 2) { toast('В линии должно остаться хотя бы две точки', true); return; }
+        EDIT.f.coords.splice(i, 1);
+        EDIT.names.splice(i, 1);
+        editRefresh();
+      };
+      row.append(num, coord, inp, del);
+      box.appendChild(row);
+    });
+  }
+
   function editRefresh() {
     const c = el('editCount');
     if (c && EDIT) c.textContent = 'Точек: ' + EDIT.f.coords.length;
+    refreshEditPointsList();
     dirty = true; schedule();
+  }
+
+  function syncEditAreaUI() {
+    const box = el('editAreaBox');
+    if (!box) return;
+    const isArea = !!(EDIT && EDIT.f && EDIT.f.kind === 'area');
+    box.classList.toggle('hidden', !isArea);
+    if (!isArea || !EDIT) return;
+    const f = EDIT.f, p = f.props || {};
+    if (el('editAreaLine')) el('editAreaLine').value = f.color || (EDIT.L && EDIT.L.color) || '#ff4d4d';
+    if (el('editAreaFill')) el('editAreaFill').value = p.fillColor || f.color || '#4fb99f';
+    if (el('editAreaOpacity')) {
+      const fo = p.fillOpacity != null && isFinite(Number(p.fillOpacity)) ? Number(p.fillOpacity) : 0.18;
+      el('editAreaOpacity').value = String(Math.round(Math.max(0, Math.min(1, fo)) * 100));
+    }
   }
 
   function startLineEdit(L, f) {
@@ -5600,17 +6486,22 @@
     if (TRACK) closeTrackPanel();
     EDIT = {
       L: L, f: f, drag: -1, addEnd: false,
-      orig: f.coords.map(p => [p[0], p[1]])
+      orig: f.coords.map(p => [p[0], p[1]]),
+      origColor: f.color || '',
+      origProps: JSON.parse(JSON.stringify(f.props || {})),
+      names: lineNames(f)
     };
     selected = f;
     const panel = el('editPanel');
     if (panel) panel.classList.remove('hidden');
     const t = el('editTitle');
-    if (t) t.textContent = 'Правка: ' + ((f.props && f.props.name) || L.name || 'линия');
+    if (t) t.textContent = (f.kind === 'area' ? 'Правка области: ' : 'Правка: ') +
+      ((f.props && f.props.name) || L.name || (f.kind === 'area' ? 'область' : 'линия'));
     const ae = el('editAddEnd');
     if (ae) ae.classList.remove('on');
+    syncEditAreaUI();
     editRefresh();
-    toast('ЛКМ — вставить точку, перетащить вершину, ПКМ — удалить');
+    toast('ЛКМ — вставить точку, перетащить вершину, ПКМ — задать имя или удалить вершину');
   }
 
   function stopLineEdit(restore) {
@@ -5619,10 +6510,16 @@
       const pts = EDIT.f.coords;
       pts.length = 0;
       for (const p of EDIT.orig) pts.push(p);
+      if (EDIT.origColor !== undefined) EDIT.f.color = EDIT.origColor;
+      if (EDIT.origProps) EDIT.f.props = EDIT.origProps;
     }
     EDIT = null;
     const panel = el('editPanel');
     if (panel) panel.classList.add('hidden');
+    const list = el('editPointsList');
+    if (list) list.innerHTML = '';
+    const ab = el('editAreaBox');
+    if (ab) ab.classList.add('hidden');
     dirty = true; schedule();
   }
 
@@ -5630,51 +6527,99 @@
     if (!EDIT) return;
     const L = EDIT.L, f = EDIT.f;
     if (f.coords.length < 2) { toast('В линии должно остаться хотя бы две точки', true); return; }
+    setLineNamesOnFeature(f, EDIT.names || []);
+    if (f.kind === 'area') {
+      const p = Object.assign({}, f.props || {}, { closed: true });
+      if (!p.fillColor) p.fillColor = f.color || L.color || '#4fb99f';
+      if (p.fillOpacity == null || !isFinite(Number(p.fillOpacity))) p.fillOpacity = 0.18;
+      f.props = p;
+    }
+    syncLineToCompact(L, f);
     touchLayer(L);
     saveLayers();
     if (L.heavy) saveLayerFile(L);
+    const isArea = f.kind === 'area';
     stopLineEdit(false);
-    refreshLayers(); dirty = true; schedule();
-    toast('Маршрут сохранён: точек ' + f.coords.length);
+    refreshLayers(); refreshPoints(); refreshRoutes(); dirty = true; schedule();
+    toast((isArea ? 'Область сохранена: вершин ' : 'Маршрут сохранён: точек ') + f.coords.length);
   }
 
   function bindEditPanel() {
     if (el('editSave')) el('editSave').onclick = () => saveLineEdit();
     if (el('editCancel')) el('editCancel').onclick = () => { stopLineEdit(true); toast('Правка отменена'); };
+    if (el('editAddNamed')) el('editAddNamed').onclick = () => {
+      if (!EDIT) return;
+      vertexNameDialog(v => {
+        if (!EDIT) return;
+        EDIT.f.coords.push([v.lon, v.lat]);
+        if (!Array.isArray(EDIT.names)) EDIT.names = lineNames(EDIT.f);
+        EDIT.names.push(v.name);
+        editRefresh();
+        toast('Точка «' + v.name + '» добавлена в конец маршрута');
+      });
+    };
     if (el('editAddEnd')) el('editAddEnd').onclick = () => {
       if (!EDIT) return;
       EDIT.addEnd = !EDIT.addEnd;
       el('editAddEnd').classList.toggle('on', EDIT.addEnd);
       toast(EDIT.addEnd ? 'Клик по карте добавит точку в конец' : 'Режим вставки в линию');
     };
+    if (el('editAreaLine')) el('editAreaLine').oninput = e => {
+      if (!EDIT || EDIT.f.kind !== 'area') return;
+      EDIT.f.color = e.target.value;
+      dirty = true; schedule();
+    };
+    if (el('editAreaFill')) el('editAreaFill').oninput = e => {
+      if (!EDIT || EDIT.f.kind !== 'area') return;
+      EDIT.f.props = Object.assign({}, EDIT.f.props || {}, { fillColor: e.target.value });
+      dirty = true; schedule();
+    };
+    if (el('editAreaOpacity')) el('editAreaOpacity').oninput = e => {
+      if (!EDIT || EDIT.f.kind !== 'area') return;
+      const val = clamp((parseFloat(e.target.value) || 0) / 100, 0, 1);
+      EDIT.f.props = Object.assign({}, EDIT.f.props || {}, { fillOpacity: val });
+      dirty = true; schedule();
+    };
   }
 
   function openTrackPanel(kind) {
     if (TRACK) return;
+    const isArea = kind === 'area';
     const d = new Date(), p2 = n => String(n).padStart(2, '0');
     TRACK = {
-      pts: [], kind: 'route',
-      color: ST.markColor || '#ff4d4d',
-      style: ST.routeStyle || 'dash',
-      width: ST.routeWidth || 4
+      pts: [], kind: isArea ? 'area' : 'route',
+      color: isArea ? (ST.areaLineColor || ST.markColor || '#ff4d4d') : (ST.markColor || '#ff4d4d'),
+      style: isArea ? 'solid' : (ST.routeStyle || 'dash'),
+      width: ST.routeWidth || 4,
+      fillColor: ST.areaFillColor || '#4fb99f',
+      fillOpacity: ST.areaFillOpacity != null ? Number(ST.areaFillOpacity) : 0.25
     };
     const panel = el('trackPanel');
     if (!panel) return;
     el('trkColor').value = TRACK.color;
     el('trkStyle').value = TRACK.style;
     el('trkWidth').value = TRACK.width;
-    el('trkTitle').textContent = 'Новый маршрут';
-    el('trkName').value = 'маршрут-' +
+    el('trkTitle').textContent = isArea ? 'Новая область' : 'Новый маршрут';
+    el('trkName').value = (isArea ? 'область-' : 'маршрут-') +
       d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + '-' + p2(d.getHours()) + p2(d.getMinutes());
+    if (el('trkColorLabel')) el('trkColorLabel').textContent = isArea ? 'Цвет линии' : 'Цвет';
+    if (el('trkAreaRowFill')) el('trkAreaRowFill').classList.toggle('hidden', !isArea);
+    if (el('trkAreaRowOpacity')) el('trkAreaRowOpacity').classList.toggle('hidden', !isArea);
+    if (el('trkFill')) el('trkFill').value = TRACK.fillColor;
+    if (el('trkFillOpacity')) el('trkFillOpacity').value = String(Math.round(TRACK.fillOpacity * 100));
+    if (el('trkHint')) el('trkHint').textContent = isArea
+      ? 'ЛКМ на карте — вершины области. Чтобы замкнуть область, кликните по первой вершине или нажмите «Завершить». Shift + ЛКМ — двигать карту.'
+      : 'ЛКМ на карте — точка. Линия тянется от предыдущей точки. Shift + ЛКМ — двигать карту, не добавляя точек.';
     const tgt = el('trkTarget');
     tgt.innerHTML = '<option value="">новый слой (файл)</option>' +
       LAYERS.map(L => '<option value="' + L.id + '">' + escapeHTML(L.name) + '</option>').join('');
     tgt.value = '';
     el('trkCount').textContent = 'Точек: 0';
+    refreshTrackPointsList();
     panel.classList.remove('hidden');
     cv.classList.add('cross');
     hideMenu();
-    toast('ЛКМ — точки трека, Shift + ЛКМ — двигать карту');
+    toast(isArea ? 'ЛКМ — вершины области; клик по первой вершине замкнёт область' : 'ЛКМ — точки трека, Shift + ЛКМ — двигать карту');
   }
 
   function closeTrackPanel() {
@@ -5682,14 +6627,26 @@
     const panel = el('trackPanel');
     if (panel) panel.classList.add('hidden');
     cv.classList.remove('cross');
+    const list = el('trkPointsList');
+    if (list) list.innerHTML = '';
     dirty = true; schedule();
   }
 
   function addTrackVertex(p) {
     if (!TRACK || !p) return;
-    TRACK.pts.push({ lat: p.lat, lon: p.lon });
+    if (TRACK.kind === 'area' && TRACK.pts.length >= 3) {
+      const first = TRACK.pts[0];
+      const a = project(first.lat, first.lon);
+      const b = project(p.lat, p.lon);
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) <= 11) {
+        finishTrack();
+        return;
+      }
+    }
+    TRACK.pts.push({ lat: p.lat, lon: p.lon, name: String(p.name || '') });
     const c = el('trkCount');
     if (c) c.textContent = 'Точек: ' + TRACK.pts.length;
+    refreshTrackPointsList();
     dirty = true; schedule();
   }
 
@@ -5700,6 +6657,7 @@
     TRACK.pts.pop();
     const c = el('trkCount');
     if (c) c.textContent = 'Точек: ' + TRACK.pts.length;
+    refreshTrackPointsList();
     dirty = true; schedule();
   }
 
@@ -5707,15 +6665,26 @@
   function addLineToLayer(L, feat) {
     if (!Array.isArray(L.features)) L.features = [];
     const cd = L.cdata;
+    const fp = feat.props || {};
+    const fpath = Array.isArray(fp.path) && fp.path.length ? fp.path : [fp.folder || fp.name || ''];
+    const folder = fpath.join('/');
     if (cd) {
-      const folder = feat.props.folder || feat.props.name || '';
       let gi = (cd.groups || []).findIndex(g => (g || []).join('/') === folder);
-      if (gi < 0) { cd.groups.push([folder]); gi = cd.groups.length - 1; }
+      if (gi < 0) { cd.groups.push(fpath.slice()); gi = cd.groups.length - 1; }
       let ci = (cd.colors || []).indexOf(feat.color);
       if (ci < 0) { cd.colors.push(feat.color); ci = cd.colors.length - 1; }
       if (!cd.lines) cd.lines = [];
-      cd.lines.push(['l', gi, ci, feat.width || 0, feat.props.name || '',
-        feat.props.route ? 1 : 0, feat.coords]);
+      const row = [feat.kind === 'area' ? 'a' : 'l', gi, ci, feat.width || 0, fp.name || '',
+        fp.route ? 1 : 0, feat.coords];
+      if (feat.kind === 'area') {
+        row.push(hasLineNames(fp.vnames) ? fp.vnames.map(s => String(s == null ? '' : s).trim()) : []);
+        row.push(fp.fillColor || feat.color || '');
+        row.push(fp.fillOpacity != null && isFinite(Number(fp.fillOpacity))
+          ? Math.max(0, Math.min(1, Number(fp.fillOpacity))) : 0.18);
+      } else if (hasLineNames(fp.vnames)) {
+        row.push(fp.vnames.map(s => String(s == null ? '' : s).trim()));
+      }
+      cd.lines.push(row);
       L.features.push(feat);
       L.ix = null;
       saveLayerFile(L);
@@ -5728,14 +6697,34 @@
 
   function finishTrack() {
     if (!TRACK) return;
+    const isArea = TRACK.kind === 'area';
     if (TRACK.pts.length < 2) { toast('Нужно поставить хотя бы две точки', true); return; }
-    const name = (el('trkName').value || '').trim() || 'Маршрут';
+    if (isArea && TRACK.pts.length < 3) { toast('Для области нужно поставить хотя бы три вершины', true); return; }
+    let pts = TRACK.pts.slice();
+    if (isArea && pts.length > 3) {
+      const a = pts[0], b = pts[pts.length - 1];
+      if (Math.abs(a.lat - b.lat) < 1e-7 && Math.abs(a.lon - b.lon) < 1e-7) pts.pop();
+    }
+    const defName = isArea ? 'Область' : 'Маршрут';
+    const name = (el('trkName').value || '').trim() || defName;
+    const vnames = pts.map(p => String(p.name || '').trim());
+    const props = { name: name, route: !isArea, track: false, folder: name };
+    if (hasLineNames(vnames)) props.vnames = vnames;
+    if (isArea) {
+      props.closed = true;
+      props.fillColor = TRACK.fillColor || TRACK.color || '#4fb99f';
+      props.fillOpacity = Math.max(0, Math.min(1, TRACK.fillOpacity != null ? TRACK.fillOpacity : 0.25));
+      ST.areaLineColor = TRACK.color || ST.areaLineColor;
+      ST.areaFillColor = props.fillColor;
+      ST.areaFillOpacity = props.fillOpacity;
+      saveJSON('av.settings', ST);
+    }
     const feat = {
-      kind: 'line',
-      coords: TRACK.pts.map(p => [p.lon, p.lat]),
+      kind: isArea ? 'area' : 'line',
+      coords: pts.map(p => [p.lon, p.lat]),
       color: TRACK.color,
       width: TRACK.width,
-      props: { name: name, route: true, track: false, folder: name }
+      props: props
     };
     const targetId = el('trkTarget').value;
     const L = targetId ? LAYERS.find(x => x.id === targetId) : null;
@@ -5746,20 +6735,30 @@
       const nl = addLayer(name, [feat], 'AlpineView', 0);
       nl.color = TRACK.color;
       saveLayers();
-      toast('Создан слой «' + name + '»');
+      toast((isArea ? 'Создана область «' : 'Создан слой «') + name + '»');
     }
     closeTrackPanel();
-    refreshLayers(); refreshPoints(); dirty = true; schedule();
+    refreshLayers(); refreshPoints(); refreshRoutes(); dirty = true; schedule();
   }
 
   function bindTrackPanel() {
     const btn = el('btnCreateMenu');
     if (btn) btn.onclick = e => { e.stopPropagation(); toggleCreateMenu(); };
     if (el('miRoute')) el('miRoute').onclick = () => { toggleCreateMenu(false); openTrackPanel('route'); };
+    if (el('miArea')) el('miArea').onclick = () => { toggleCreateMenu(false); openTrackPanel('area'); };
     if (el('miMergeLayers')) el('miMergeLayers').onclick = () => { toggleCreateMenu(false); openMergeLayersDialog(); };
+    if (el('miDuplicates')) el('miDuplicates').onclick = () => { toggleCreateMenu(false); openDuplicatesDialog(); };
     if (el('trkCancel')) el('trkCancel').onclick = () => closeTrackPanel();
     if (el('trkUndo')) el('trkUndo').onclick = () => undoTrackVertex();
     if (el('trkFinish')) el('trkFinish').onclick = () => finishTrack();
+    if (el('trkAddNamed')) el('trkAddNamed').onclick = () => {
+      if (!TRACK) return;
+      vertexNameDialog(v => {
+        if (!TRACK) return;
+        addTrackVertex(v);
+        toast('Точка «' + v.name + '» добавлена');
+      });
+    };
     if (el('trkColor')) el('trkColor').oninput = e => {
       if (!TRACK) return;
       TRACK.color = e.target.value; dirty = true; schedule();
@@ -5771,6 +6770,15 @@
     if (el('trkWidth')) el('trkWidth').oninput = e => {
       if (!TRACK) return;
       TRACK.width = parseFloat(e.target.value) || 4; dirty = true; schedule();
+    };
+    if (el('trkFill')) el('trkFill').oninput = e => {
+      if (!TRACK) return;
+      TRACK.fillColor = e.target.value; dirty = true; schedule();
+    };
+    if (el('trkFillOpacity')) el('trkFillOpacity').oninput = e => {
+      if (!TRACK) return;
+      TRACK.fillOpacity = clamp((parseFloat(e.target.value) || 0) / 100, 0, 1);
+      dirty = true; schedule();
     };
     document.addEventListener('click', e => {
       const p = el('createMenuPanel');
@@ -5941,6 +6949,7 @@
     bindHelpMenu();
     bindEditPanel();
     el('ptsFilter').oninput = refreshPoints;
+    bindRoutesTab();
 
     const sqFail = msg => {
       SQ = null;                    // ошибочный ввод не должен оставлять прошлую подсветку
@@ -6022,11 +7031,12 @@
     document.querySelectorAll('.tabs button').forEach(b => {
       b.onclick = () => {
         document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
-        for (const t of ['layers', 'points', 'settings']) {
+        for (const t of ['layers', 'points', 'routes', 'settings']) {
           const body = el('tab-' + t);
           if (body) body.classList.toggle('hidden', t !== b.dataset.tab);
         }
         if (b.dataset.tab === 'points') refreshPoints();
+        if (b.dataset.tab === 'routes') refreshRoutes();
         refreshRefOptions();
       };
     });

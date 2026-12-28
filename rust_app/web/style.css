@@ -181,6 +181,14 @@ summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-bottom: 
 .grid3 label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); gap: 2px; }
 .grid3 input, .grid3 select { width: 100%; }
 
+.vnames-list { display: flex; flex-direction: column; gap: 3px; max-height: 150px; overflow-y: auto; margin: 4px 0 6px; border: 1px solid var(--line); border-radius: 6px; padding: 4px; background: #131a1e; }
+.vname-row { display: flex; align-items: center; gap: 5px; }
+.vname-row .vnum { flex: 0 0 auto; color: var(--muted); font-size: 11px; min-width: 18px; }
+.vname-row .vcoord { flex: 0 0 auto; color: var(--muted); font-size: 10px; white-space: nowrap; }
+.vname-row input { flex: 1; min-width: 0; padding: 3px 5px; font-size: 11px; }
+.vname-row button { flex: 0 0 auto; border: 0; background: transparent; color: var(--muted); padding: 0 2px; }
+.vname-row button:hover { color: var(--text); }
+.rt-chk { flex: 0 0 auto; margin: 0; accent-color: var(--accent); }
 .list { display: flex; flex-direction: column; gap: 4px; }
 .list.short { max-height: 260px; overflow-y: auto; }
 .item {
