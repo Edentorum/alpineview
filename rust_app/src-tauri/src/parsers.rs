@@ -1247,6 +1247,74 @@ fn parse_ldk_bin(data: &[u8]) -> Result<Vec<Value>, String> {
 }
 
 // ---------------------------------------------------------------- фасад
+// ---------------------------------------------------------------- RTE (AlpineQuest)
+// Бинарный файл маршрута: точки идут записями «ff ff ff ff | 00 00 00 08 | lon | lat».
+// В заголовке до первой точки лежат свойства маршрута, в том числе name.
+fn parse_rte(data: &[u8]) -> Result<Vec<Value>, String> {
+    if data.len() < 16 || !data.starts_with(b"PP") {
+        return Err("это не файл маршрута AlpineQuest (.rte)".to_string());
+    }
+    let sep = b"\xff\xff\xff\xff\x00\x00\x00\x08";
+    let marks = find_all(data, sep);
+    let first_point = marks.first().map(|&p| p + 4).unwrap_or(data.len());
+    let mut name = String::new();
+    let pat_name = b"\x00\x00\x00\x04name";
+    for pos in find_all(data, pat_name) {
+        if first_point != data.len() && pos >= first_point {
+            break;
+        }
+        if pos + 12 > data.len() {
+            continue;
+        }
+        if let Some(typ) = be_i32(data, pos + 8) {
+            if typ > 0 && typ <= 512 {
+                let end = pos + 12 + typ as usize;
+                if end <= data.len() {
+                    if let Ok(s) = std::str::from_utf8(&data[pos + 12..end]) {
+                        let t = s.trim();
+                        if !t.is_empty() {
+                            name = t.to_string();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut pts: Vec<Value> = Vec::new();
+    for p in marks {
+        let g = p + 4;
+        if g + 12 > data.len() {
+            break;
+        }
+        if let (Some(lon), Some(lat)) = (be_i32(data, g + 4), be_i32(data, g + 8)) {
+            if ldk_ok(lon, lat) {
+                pts.push(json!([r7(lon as f64 / 1e7), r7(lat as f64 / 1e7)]));
+            }
+        }
+    }
+    if pts.is_empty() {
+        // запасной разбор: ищем пары «00 00 00 08 | lon | lat» подряд в данных
+        for p in find_all(data, LDK_SEP_SIG) {
+            if p + 12 > data.len() {
+                break;
+            }
+            if let (Some(lon), Some(lat)) = (be_i32(data, p + 4), be_i32(data, p + 8)) {
+                if ldk_ok(lon, lat) {
+                    pts.push(json!([r7(lon as f64 / 1e7), r7(lat as f64 / 1e7)]));
+                }
+            }
+        }
+    }
+    if pts.is_empty() {
+        return Err("в файле .rte не найдено точек маршрута".to_string());
+    }
+    if pts.len() == 1 {
+        return Ok(vec![feature(POINT, pts[0].clone(), json!({"name": name}))]);
+    }
+    Ok(vec![feature(LINE, Value::Array(pts), json!({"name": name, "route": true}))])
+}
+
 pub fn dedupe_features(feats: Vec<Value>) -> (Vec<Value>, usize) {
     let mut seen: HashSet<String> = HashSet::new();
     let mut out = Vec::with_capacity(feats.len());
@@ -1297,6 +1365,9 @@ pub fn parse_bytes(name: &str, data: &[u8]) -> Result<Value, String> {
                 fmt = "AlpineQuest (.ldk, архив)".to_string();
             }
         }
+    } else if low.ends_with(".rte") || (data.len() > 4 && data.starts_with(b"PP") && data[2] < 0x20) {
+        feats = parse_rte(data)?;
+        fmt = "AlpineQuest (.rte)".to_string();
     } else {
         let text = sniff_text(data);
         let s: String = strip_prefix(&text).trim_start().chars().take(20000).collect::<String>().to_lowercase();

@@ -2700,27 +2700,155 @@
     return out.length ? out : [idx];
   }
 
+  // Физически удаляем точки из данных слоя (и из файла слоя на диске):
+  // для компактных слоёв вырезаем записи из массивов и пересчитываем номера,
+  // для обычных — убираем объекты из features. Заодно чистим старые «отложенные» удаления.
+  function ptPhysicalDelete(L, idxs) {
+    if (!L) return 0;
+    const want = [];
+    for (const i of (idxs || [])) {
+      const n = Number(i);
+      if (Number.isInteger(n) && n >= 0) want.push(n);
+    }
+    if (L.cdata) {
+      const cd = L.cdata;
+      const n = cd.n || 0;
+      const rem = new Set();
+      for (const i of want) if (i < n) rem.add(i);
+      for (const i of (PT_DEL[L.id] || [])) if (i >= 0 && i < n) rem.add(i);
+      if (!rem.size) return 0;
+      const keep = [];
+      const mapIdx = new Int32Array(n).fill(-1);
+      for (let i = 0; i < n; i++) {
+        if (rem.has(i)) continue;
+        mapIdx[i] = keep.length;
+        keep.push(i);
+      }
+      const nn = keep.length;
+      const lon = new Float64Array(nn), lat = new Float64Array(nn);
+      const ci = new Int32Array(nn), gi = new Int32Array(nn);
+      const pn = new Array(nn), pd = new Array(nn);
+      const alt = cd.alt ? new Float32Array(nn) : null;
+      for (let j = 0; j < nn; j++) {
+        const i = keep[j];
+        lon[j] = cd.lon[i]; lat[j] = cd.lat[i];
+        ci[j] = cd.ci[i]; gi[j] = cd.gi[i];
+        pn[j] = (cd.pn && cd.pn[i] != null) ? cd.pn[i] : '';
+        pd[j] = (cd.pd && cd.pd[i] != null) ? cd.pd[i] : '';
+        if (alt) alt[j] = cd.alt[i];
+      }
+      // убираем опустевшие папки (группы) и перенумеровываем оставшиеся
+      const oldGroups = cd.groups || [];
+      const usedG = new Set();
+      for (let j = 0; j < nn; j++) usedG.add(gi[j]);
+      const oldLines = cd.lines || [];
+      for (const ln of oldLines) if (Array.isArray(ln) && ln[1] != null) usedG.add(ln[1]);
+      const oldToNewG = new Map();
+      const groups = [];
+      for (let g = 0; g < oldGroups.length; g++) {
+        if (!usedG.has(g)) continue;
+        oldToNewG.set(g, groups.length);
+        groups.push(oldGroups[g]);
+      }
+      if (!groups.length) groups.push([]);
+      for (let j = 0; j < nn; j++) {
+        const ng = oldToNewG.get(gi[j]);
+        gi[j] = (ng != null) ? ng : 0;
+      }
+      const lines = oldLines.map(ln => {
+        if (!Array.isArray(ln)) return ln;
+        const c = ln.slice();
+        const ng = oldToNewG.get(c[1]);
+        c[1] = (ng != null) ? ng : 0;
+        return c;
+      });
+      const nc = { n: nn, lon: lon, lat: lat, ci: ci, gi: gi, pn: pn, pd: pd,
+        groups: groups, colors: (cd.colors || []).slice(), lines: lines, alt: alt };
+      const tails = [];
+      for (const f of (L.features || [])) {
+        if (f && f.kind !== 'point') tails.push(f);
+      }
+      const nf = new Array(nn + tails.length);
+      for (let j = 0; j < nn; j++) nf[j] = new PointFeature(nc, j);
+      for (let j = 0; j < tails.length; j++) nf[nn + j] = tails[j];
+      L.cdata = nc;
+      L.features = nf;
+      L.ix = null;
+      // перенумеровываем привязки к точкам
+      const om = PT_META[L.id] || {};
+      const nm = {};
+      for (const k of Object.keys(om)) {
+        const oi = parseInt(k, 10);
+        const ni = (oi >= 0 && oi < n) ? mapIdx[oi] : -1;
+        if (ni >= 0) nm[ni] = om[k];
+      }
+      PT_META[L.id] = nm;
+      PT_DEL[L.id] = [];
+      const oldHid = new Set();
+      if (L.hidSet instanceof Set) for (const v of L.hidSet) oldHid.add(v);
+      for (const v of (L.hid || [])) oldHid.add(v);
+      const newHid = [];
+      for (const oi of oldHid) {
+        const ni = (oi >= 0 && oi < n) ? mapIdx[oi] : -1;
+        if (ni >= 0) newHid.push(ni);
+      }
+      L.hid = newHid;
+      L.hidSet = new Set(newHid);
+      if (L.hgSet instanceof Set || Array.isArray(L.hg)) {
+        const ohg = new Set();
+        if (L.hgSet instanceof Set) for (const v of L.hgSet) ohg.add(v);
+        for (const v of (L.hg || [])) ohg.add(v);
+        const nhg = [];
+        for (const oi of ohg) { const ni = oldToNewG.get(oi); if (ni != null) nhg.push(ni); }
+        L.hg = nhg;
+        L.hgSet = new Set(nhg);
+      }
+      saveJSON('av.ptMeta', PT_META);
+      saveJSON('av.ptDel', PT_DEL);
+      saveLayers();
+      touchLayer(L);
+      try { saveLayerFile(L); } catch (e) {}
+      return rem.size;
+    }
+    // обычный слой: features — простые объекты
+    if (!Array.isArray(L.features)) return 0;
+    const n = L.features.length;
+    const kill = new Set();
+    for (const i of want) if (i < n) kill.add(i);
+    for (const i of (PT_DEL[L.id] || [])) if (i >= 0 && i < n) kill.add(i);
+    if (!kill.size) return 0;
+    const mapIdx = new Int32Array(n).fill(-1);
+    const kept = [];
+    for (let i = 0; i < n; i++) {
+      if (kill.has(i)) continue;
+      mapIdx[i] = kept.length;
+      kept.push(L.features[i]);
+    }
+    L.features = kept;
+    const om = PT_META[L.id] || {};
+    const nm = {};
+    for (const k of Object.keys(om)) {
+      const oi = parseInt(k, 10);
+      const ni = (oi >= 0 && oi < n) ? mapIdx[oi] : -1;
+      if (ni >= 0) nm[ni] = om[k];
+    }
+    PT_META[L.id] = nm;
+    PT_DEL[L.id] = [];
+    saveJSON('av.ptMeta', PT_META);
+    saveJSON('av.ptDel', PT_DEL);
+    saveLayers();
+    touchLayer(L);
+    if (L.heavy) { try { saveLayerFile(L); } catch (e) {} }
+    return kill.size;
+  }
+
   function ptDelete(L, f) {
     const idx = ptIdxOf(f);
     if (idx < 0) return;
     const ids = ptSameIdxs(L, f);
-    if (L.cdata) {
-      const arr = PT_DEL[L.id] || (PT_DEL[L.id] = []);
-      for (const i of ids) if (arr.indexOf(i) < 0) arr.push(i);
-      PT_DEL[L.id] = arr;
-      saveJSON('av.ptDel', PT_DEL);
-      const hs = hidSet(L);
-      for (const i of ids) hs.add(i);
-      L.hid = [...hs];
-      saveLayers();
-    } else {
-      const kill = new Set(ids.map(i => L.features[i]));
-      L.features = L.features.filter(x => !kill.has(x));
-      saveLayers();
-      if (L.heavy) { try { saveLayerFile(L); } catch (e) {} }
-    }
-    touchLayer(L);
-    if (selected && ids.indexOf(ptIdxOf(selected)) >= 0) selected = null;
+    if (selected && (selected === f || ids.indexOf(ptIdxOf(selected)) >= 0)) selected = null;
+    ptPhysicalDelete(L, ids);
+    if (typeof pushUIState === 'function') pushUIState();
   }
 
   // переименовать папку в данных слоёв: имя уходит в файл слоя и в экспорт
@@ -2762,7 +2890,7 @@
     return touched;
   }
 
-  // удалить все точки одной папки (для компактных слоёв — через список удалённых)
+  // удалить все точки одной папки (физически из данных и файла слоя)
   function ptDeleteGroup(items) {
     const byLayer = new Map();
     for (const it of items) {
@@ -2771,26 +2899,19 @@
       byLayer.get(it.L).push(it.f);
     }
     for (const [L, fs] of byLayer) {
-      if (L.cdata) {
-        const arr = PT_DEL[L.id] || (PT_DEL[L.id] = []);
-        const hs = hidSet(L);
-        for (const f of fs) {
-          const idx = ptIdxOf(f);
-          if (idx < 0 || arr.indexOf(idx) >= 0) continue;
-          arr.push(idx);
-          hs.add(idx);
+      const ids = [];
+      for (const f of fs) {
+        let idx = ptIdxOf(f);
+        if (!L.cdata && (!(idx >= 0 && idx < L.features.length && L.features[idx] === f))) {
+          idx = L.features.indexOf(f);
         }
-        PT_DEL[L.id] = arr;
-        L.hid = [...hs];
-      } else {
-        const kill = new Set(fs);
-        L.features = L.features.filter(x => !kill.has(x));
+        if (idx >= 0) ids.push(idx);
       }
-      touchLayer(L);
+      ptPhysicalDelete(L, ids);
     }
-    saveJSON('av.ptDel', PT_DEL);
     saveLayers();
     selected = null;
+    if (typeof pushUIState === 'function') pushUIState();
     refreshPoints(); refreshLayers(); dirty = true; schedule();
   }
 
@@ -3086,9 +3207,10 @@
       arr.push(it);
     };
 
-    // в списке «Точки» показываем все слои (даже скрытые на карте и пустые):
-    // иначе переносить точки в другой слой/файл просто некуда
+    // в списке «Точки» показываем только включённые в «Основной» слои
+    // (скрытый в «Основной» слой не должен отображаться и здесь)
     for (const L of LAYERS) {
+      if (L.visible === false) continue;
       const feats = L.features || [];
       const cd = L.cdata;
       for (let i = 0; i < feats.length; i++) {
@@ -3354,7 +3476,8 @@
     };
 
     // первый уровень — импортированный файл, внутри — папки цветов, в них точки
-    const layerRecs = LAYERS.map(L => layerMap.get(L.id) || { L: L, groups: new Map(), paths: new Map() });
+    const layerRecs = LAYERS.filter(L => L.visible !== false)
+      .map(L => layerMap.get(L.id) || { L: L, groups: new Map(), paths: new Map() });
     layerRecs.sort((a, b) => nameCmp(a.L.name, b.L.name));
     for (const rec of layerRecs) {
       const L = rec.L;
@@ -4184,7 +4307,7 @@
   function importByPath() {
     const body = '<div class="mfield"><span>Путь к файлу</span>' +
       '<input id="ipPath" class="wide" placeholder="C:\\Точки\\точки все.kml"></div>' +
-      '<div class="hint">GPX, KML, KMZ, CSV, LDK. Файл читается программой напрямую — размер не важен.</div>';
+      '<div class="hint">GPX, KML, KMZ, CSV, LDK, RTE. Файл читается программой напрямую — размер не важен.</div>';
     const m = openModal('Импорт файла по пути', body, [
       { label: 'Отмена', onclick: c => c() },
       { label: 'Импортировать', cls: 'primary', onclick: c => { const p = el('ipPath').value.trim(); if (!p) return; c(); runImportPath(p); } }
@@ -5251,7 +5374,7 @@
 
       '<h3>3. Импорт точек и треков</h3>' +
       '<p>Кнопка <b>«Импортировать»</b> в верхней панели. Поддерживаются GPX, KML, KMZ, CSV, TXT, ' +
-      'файлы AlpineQuest (.ldk), а также MBTiles — это карты. Каждый файл становится отдельным слоем. ' +
+      'файлы AlpineQuest (.ldk, .rte), а также MBTiles — это карты. Каждый файл становится отдельным слоем. ' +
       'Файлы можно просто перетащить в окно программы.</p>' +
 
       '<h3>4. Слои и карты</h3>' +
@@ -5342,6 +5465,19 @@
 
   function showChanges() {
     showDoc('Изменения',
+      '<h3>Версия 0.87</h3>' +
+      '<p class="about-note">Исправлено</p>' +
+      '<ul>' +
+      '<li>Во вкладке «Точки» снова работает перетаскивание точек: в окне программы (Tauri) оно было отключено настройкой окна.</li>' +
+      '<li>Перемещение точки в другую папку или другой слой (файл) теперь по-настоящему меняет данные слоя: точка удаляется из старого слоя/папки и добавляется в новый, файл слоя на диске обновляется.</li>' +
+      '<li>Удаление точки или папки с точками убирает данные из файла слоя, а не только скрывает их.</li>' +
+      '<li>Слои, скрытые в «Основной», больше не показываются во вкладке «Точки» (в том числе старые слои после объединения).</li>' +
+      '</ul>' +
+      '<p class="about-note">Добавлено</p>' +
+      '<ul>' +
+      '<li>Импорт маршрутов AlpineQuest (.rte).</li>' +
+      '</ul>' +
+
       '<h3>Версия 0.86</h3>' +
       '<p class="about-note">Исправлено</p>' +
       '<ul>' +

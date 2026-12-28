@@ -131,9 +131,9 @@ async fn pick_file_async(kind_project: bool) -> Result<Option<PathBuf>, String> 
             .add_filter("Проект AlpineView (*.avp)", &["avp"])
     } else {
         dlg.set_title("Выберите файл для импорта")
-            .add_filter("Все поддерживаемые", &["gpx", "kml", "kmz", "csv", "tsv", "txt", "ldk", "mbtiles"])
+            .add_filter("Все поддерживаемые", &["gpx", "kml", "kmz", "csv", "tsv", "txt", "ldk", "rte", "mbtiles"])
             .add_filter("Карты MBTiles (*.mbtiles)", &["mbtiles"])
-            .add_filter("Точки и треки", &["gpx", "kml", "kmz", "csv", "tsv", "txt", "ldk"])
+            .add_filter("Точки и треки", &["gpx", "kml", "kmz", "csv", "tsv", "txt", "ldk", "rte"])
             .add_filter("Все файлы (*.*)", &["*"])
     };
     dlg = dlg.set_directory(state::last_dir("open"));
