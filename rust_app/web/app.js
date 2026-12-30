@@ -529,6 +529,39 @@
       }
     }
 
+    // подписи именованных вершин маршрутов, линий и областей — видны всегда,
+    // а не только в режиме правки
+    let vlabelCount = 0;
+    ctx.save();
+    ctx.font = '600 12px "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3;
+    for (const L of vis) {
+      if (vlabelCount >= 1500) break;
+      for (const f of (L.features || [])) {
+        if (!f || (f.kind !== 'line' && f.kind !== 'area') || !f.coords || f.coords.length < 2) continue;
+        if (routeHidden(L, f)) continue;
+        if (EDIT && EDIT.f === f) continue; // в правке подписи рисуются ниже с текущими именами
+        const names = lineNames(f);
+        if (!hasLineNames(names)) continue;
+        for (let i = 0; i < f.coords.length && i < names.length; i++) {
+          const nm = String(names[i] == null ? '' : names[i]).trim();
+          if (!nm) continue;
+          const [sx3, sy3] = scr(f.coords[i][1], f.coords[i][0]);
+          if (sx3 < -120 || sx3 > W + 120 || sy3 < -30 || sy3 > H + 30) continue;
+          ctx.strokeStyle = 'rgba(0,0,0,.88)';
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeText(nm, sx3 + 7, sy3 - 5);
+          ctx.fillText(nm, sx3 + 7, sy3 - 5);
+          vlabelCount++;
+          if (vlabelCount >= 1500) break;
+        }
+        if (vlabelCount >= 1500) break;
+      }
+    }
+    ctx.restore();
+
     // правка маршрута: вершины-квадратики
     if (EDIT) {
       const pts = EDIT.f.coords;
@@ -6225,6 +6258,11 @@
 
   function showChanges() {
     showDoc('Изменения',
+      '<h3>Версия 1.0.1</h3>' +
+      '<ul>' +
+      '<li>Названия именованных вершин маршрутов, линий и областей теперь всегда видны на карте, а не только в режиме правки.</li>' +
+      '</ul>' +
+
       '<h3>Версия 1.0.0</h3>' +
       '<p class="about-note">Добавлено</p>' +
       '<ul>' +
