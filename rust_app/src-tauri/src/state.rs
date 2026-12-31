@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 pub const TITLE: &str = "AlpineView";
-pub const VERSION: &str = "1.0.1";
-pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AlpineView/1.0.1";
+pub const VERSION: &str = "1.1.0";
+pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AlpineView/1.1.0";
 pub const MBT_UPLOAD_LIMIT: u64 = 2 * 1073741824;
 pub const IMPORT_RAW_LIMIT: usize = 268435456;
 pub const PROJECT_SAVE_LIMIT: usize = 1073741824;

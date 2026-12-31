@@ -529,13 +529,12 @@
       }
     }
 
-    // подписи именованных вершин маршрутов, линий и областей — видны всегда,
+    // подписи именованных вершин и расстояний от первой вершины — видны всегда,
     // а не только в режиме правки
     let vlabelCount = 0;
     ctx.save();
     ctx.font = '600 12px "Segoe UI", sans-serif';
     ctx.textAlign = 'left';
-    ctx.textBaseline = 'bottom';
     ctx.lineWidth = 3;
     for (const L of vis) {
       if (vlabelCount >= 1500) break;
@@ -544,18 +543,36 @@
         if (routeHidden(L, f)) continue;
         if (EDIT && EDIT.f === f) continue; // в правке подписи рисуются ниже с текущими именами
         const names = lineNames(f);
-        if (!hasLineNames(names)) continue;
-        for (let i = 0; i < f.coords.length && i < names.length; i++) {
-          const nm = String(names[i] == null ? '' : names[i]).trim();
-          if (!nm) continue;
-          const [sx3, sy3] = scr(f.coords[i][1], f.coords[i][0]);
-          if (sx3 < -120 || sx3 > W + 120 || sy3 < -30 || sy3 > H + 30) continue;
-          ctx.strokeStyle = 'rgba(0,0,0,.88)';
+        const showDist = !!(f.props && f.props.showDist);
+        const hasN = hasLineNames(names);
+        if (!hasN && !showDist) continue;
+        if (hasN) {
+          ctx.textBaseline = 'bottom';
           ctx.fillStyle = '#ffffff';
-          ctx.strokeText(nm, sx3 + 7, sy3 - 5);
-          ctx.fillText(nm, sx3 + 7, sy3 - 5);
-          vlabelCount++;
-          if (vlabelCount >= 1500) break;
+          for (let i = 0; i < f.coords.length && i < names.length && vlabelCount < 1500; i++) {
+            const nm = String(names[i] == null ? '' : names[i]).trim();
+            if (!nm) continue;
+            const [sx3, sy3] = scr(f.coords[i][1], f.coords[i][0]);
+            if (sx3 < -120 || sx3 > W + 120 || sy3 < -30 || sy3 > H + 30) continue;
+            ctx.strokeStyle = 'rgba(0,0,0,.88)';
+            ctx.strokeText(nm, sx3 + 7, sy3 - 5);
+            ctx.fillText(nm, sx3 + 7, sy3 - 5);
+            vlabelCount++;
+          }
+        }
+        if (showDist) {
+          const cum = cumulativeDistances(f.coords);
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = '#ffe6a3';
+          for (let i = 1; i < f.coords.length && i < cum.length && vlabelCount < 1500; i++) {
+            const [sx3, sy3] = scr(f.coords[i][1], f.coords[i][0]);
+            if (sx3 < -120 || sx3 > W + 120 || sy3 < -30 || sy3 > H + 30) continue;
+            const txt = '1→' + (i + 1) + ': ' + fmtDist(cum[i]);
+            ctx.strokeStyle = 'rgba(0,0,0,.9)';
+            ctx.strokeText(txt, sx3 + 7, sy3 + 8);
+            ctx.fillText(txt, sx3 + 7, sy3 + 8);
+            vlabelCount++;
+          }
         }
         if (vlabelCount >= 1500) break;
       }
@@ -586,6 +603,22 @@
           ctx.strokeText(vn, sx2 + 7, sy2 - 5);
           ctx.fillStyle = '#ffffff';
           ctx.fillText(vn, sx2 + 7, sy2 - 5);
+        }
+      }
+      if (EDIT.showDist && EDIT.f.coords.length > 1) {
+        const cum = cumulativeDistances(EDIT.f.coords);
+        ctx.font = '600 11.5px "Segoe UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,.9)';
+        ctx.fillStyle = '#ffe6a3';
+        for (let i = 1; i < EDIT.f.coords.length; i++) {
+          const [sx2, sy2] = scr(EDIT.f.coords[i][1], EDIT.f.coords[i][0]);
+          if (sx2 < -120 || sx2 > W + 120 || sy2 < -30 || sy2 > H + 30) continue;
+          const txt = '1→' + (i + 1) + ': ' + fmtDist(cum[i]);
+          ctx.strokeText(txt, sx2 + 7, sy2 + 8);
+          ctx.fillText(txt, sx2 + 7, sy2 + 8);
         }
       }
       ctx.restore();
@@ -643,6 +676,22 @@
           ctx.strokeText(vn, sx + 7, sy - 5);
           ctx.fillStyle = '#ffffff';
           ctx.fillText(vn, sx + 7, sy - 5);
+        }
+      }
+      if (TRACK.showDist && TRACK.pts.length > 1) {
+        const cum = cumulativeDistances(TRACK.pts.map(p => [p.lon, p.lat]));
+        ctx.font = '600 11.5px "Segoe UI", sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,.9)';
+        ctx.fillStyle = '#ffe6a3';
+        for (let i = 1; i < TRACK.pts.length; i++) {
+          const [sx, sy] = scr(TRACK.pts[i].lat, TRACK.pts[i].lon);
+          if (sx < -120 || sx > W + 120 || sy < -30 || sy > H + 30) continue;
+          const txt = '1→' + (i + 1) + ': ' + fmtDist(cum[i]);
+          ctx.strokeText(txt, sx + 7, sy + 8);
+          ctx.fillText(txt, sx + 7, sy + 8);
         }
       }
       ctx.restore();
@@ -2343,6 +2392,10 @@
           } else if (Array.isArray(ln[7]) && hasLineNames(ln[7])) {
             row.push(ln[7].map(s => String(s == null ? '' : s)));
           }
+          if (ln.length > 10 && ln[10]) {
+            while (row.length < 10) row.push(null);
+            row[10] = 1;
+          }
           lns.push(row);
         }
       } else {
@@ -2373,6 +2426,15 @@
               row.push(pr.fillOpacity != null && isFinite(Number(pr.fillOpacity)) ? Math.max(0, Math.min(1, Number(pr.fillOpacity))) : 0.18);
             } else if (Array.isArray(pr.vnames) && hasLineNames(pr.vnames)) {
               row.push(pr.vnames.map(s => String(s == null ? '' : s)));
+            }
+            if (pr.showDist) {
+              if (f.kind === 'area') {
+                row[10] = 1;
+              } else {
+                if (!Array.isArray(row[7])) row[7] = [];
+                while (row.length < 10) row.push(null);
+                row[10] = 1;
+              }
             }
             lns.push(row);
           }
@@ -2408,6 +2470,7 @@
           if (ln[8]) pr.fillColor = ln[8];
           if (ln[9] != null && isFinite(Number(ln[9]))) pr.fillOpacity = Math.max(0, Math.min(1, Number(ln[9])));
         }
+        if (ln.length > 10 && ln[10]) pr.showDist = true;
         features.push({ kind: ln[0] === 'a' ? 'area' : 'line', coords: ln[6], color: ln[2] >= 0 ? colors[ln[2]] : '', width: ln[3] || 0, props: pr });
       }
     }
@@ -2799,6 +2862,18 @@
     return len;
   }
 
+  // накопленное расстояние от первой вершины до каждой следующей (по линии маршрута)
+  function cumulativeDistances(coords) {
+    const out = new Array(coords ? coords.length : 0);
+    if (!coords || !coords.length) return out;
+    out[0] = 0;
+    for (let i = 1; i < coords.length; i++) {
+      const a = coords[i - 1], b = coords[i];
+      out[i] = out[i - 1] + Geo.haversine(a[1], a[0], b[1], b[0]);
+    }
+    return out;
+  }
+
   function lineNames(f) {
     const n = f && f.coords ? f.coords.length : 0;
     const out = new Array(n).fill('');
@@ -2877,14 +2952,23 @@
     ln[4] = p.name || '';
     ln[5] = p.route ? 1 : 0;
     ln[6] = f.coords;
+    const showDist = !!p.showDist;
     if (f.kind === 'area') {
       ln[7] = hasLineNames(p.vnames) ? p.vnames.map(s => String(s == null ? '' : s).trim()) : [];
       ln[8] = p.fillColor || f.color || L.color || '';
       ln[9] = p.fillOpacity != null && isFinite(Number(p.fillOpacity))
         ? Math.max(0, Math.min(1, Number(p.fillOpacity))) : 0.18;
-    } else if (hasLineNames(p.vnames)) {
-      ln[7] = p.vnames.map(s => String(s == null ? '' : s).trim());
-      if (ln.length > 8) ln.length = 8;
+      if (showDist) ln[10] = 1;
+      else if (ln.length > 10) ln.length = 10;
+    } else if (hasLineNames(p.vnames) || showDist) {
+      ln[7] = hasLineNames(p.vnames) ? p.vnames.map(s => String(s == null ? '' : s).trim()) : [];
+      if (showDist) {
+        ln[8] = null;
+        ln[9] = null;
+        ln[10] = 1;
+      } else if (ln.length > 8) {
+        ln.length = 8;
+      }
     } else if (ln.length > 7) {
       ln.length = 7;
     }
@@ -5004,6 +5088,7 @@
         if (ln.length > 8 && ln[8]) pr.fillColor = String(ln[8]);
         if (ln.length > 9 && ln[9] != null && isFinite(Number(ln[9]))) pr.fillOpacity = Math.max(0, Math.min(1, Number(ln[9])));
       }
+      if (ln.length > 10 && ln[10]) pr.showDist = true;
       out.push({
         kind: ln[0] === 'a' ? 'area' : 'line', coords: ln[6] || [],
         color: ln[2] >= 0 ? c.colors[ln[2]] : '', width: ln[3] || 0,
@@ -6003,9 +6088,40 @@
       c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
 
+  const UPDATE_CHECK_MS = 60 * 60 * 1000;          // фоновая проверка раз в час
+  const UPDATE_RETRY_LATER_MS = 2 * 60 * 60 * 1000; // «Позже» — ещё раз через 2 часа
+  const UPDATE_BUSY_RETRY_MS = 5 * 60 * 1000;
+  let updateTimer = null;
+  let updateChecking = false;
+  let updateDownloading = false;
+  let updateDialogOpen = false;
+
+  function scheduleUpdateCheck(delay) {
+    if (updateTimer) clearTimeout(updateTimer);
+    const ms = Math.max(5000, Number(delay) || UPDATE_CHECK_MS);
+    updateTimer = setTimeout(() => { updateTimer = null; checkUpdates(false); }, ms);
+  }
+
   async function checkUpdates(manual) {
-    const r = await fetch('/api/update/check', { cache: 'no-store' })
-      .then(x => x.json()).catch(() => null);
+    if (updateDownloading) return;
+    if (!manual) {
+      updateTimer = null;
+      if (updateChecking || updateDialogOpen || !el('modalRoot').classList.contains('hidden')) {
+        scheduleUpdateCheck(UPDATE_BUSY_RETRY_MS);
+        return;
+      }
+    } else if (updateTimer) {
+      clearTimeout(updateTimer);
+      updateTimer = null;
+    }
+    updateChecking = true;
+    let r = null;
+    try {
+      r = await fetch('/api/update/check', { cache: 'no-store' })
+        .then(x => x.json()).catch(() => null);
+    } finally {
+      updateChecking = false;
+    }
     if (!r || !r.ok) {
       if (manual) {
         openModal('Проверка обновлений',
@@ -6013,6 +6129,8 @@
           (r && r.error ? '<p class="about-note">' + updEsc(r.error) + '</p>' : ''),
           [{ label: 'Закрыть', cls: 'primary' }]).show();
       }
+      // даже если ручная проверка не удалась, продолжаем фоновую раз в час
+      scheduleUpdateCheck(UPDATE_CHECK_MS);
       return;
     }
     if (!r.isNewer) {
@@ -6021,6 +6139,11 @@
           '<p>У вас последняя версия: <b>' + updEsc(r.current) + '</b>.</p>',
           [{ label: 'Закрыть', cls: 'primary' }]).show();
       }
+      scheduleUpdateCheck(UPDATE_CHECK_MS);
+      return;
+    }
+    if (!manual && (updateDialogOpen || !el('modalRoot').classList.contains('hidden'))) {
+      scheduleUpdateCheck(UPDATE_BUSY_RETRY_MS);
       return;
     }
     showUpdateDialog(r);
@@ -6064,6 +6187,8 @@
   }
 
   function showUpdateDialog(r) {
+    updateDialogOpen = true;
+    let decided = false;
     const size = r.size ? (r.size / 1048576).toFixed(1) + ' МБ' : 'неизвестен';
     const notes = r.notes ? '<p>' + updEsc(r.notes) + '</p>' : '';
     const m = openModal('Доступна версия ' + updEsc(r.latest),
@@ -6071,11 +6196,19 @@
       updEsc(r.latest) + '</b>.</p>' + notes +
       '<p><a href="#" id="updWhatNew">Что изменилось</a></p>' +
       '<p class="about-note">Размер загрузки: ' + size + '</p>' +
+      '<p class="about-note">Если нажать «Позже», предложим обновиться снова через 2 часа или при следующем запуске. ' +
+      'При обновлении программа установит новую версию сама, без удаления старой, и запустится заново.</p>' +
       '<div id="updStatus" class="about-note"></div>',
       [
-        { label: 'Позже', onclick: (close) => close() },
-        { label: 'Обновить сейчас', cls: 'primary', onclick: (close, body) => startUpdateDownload(body) }
-      ]);
+        { label: 'Позже', onclick: (close) => { decided = true; scheduleUpdateCheck(UPDATE_RETRY_LATER_MS); close(); } },
+        { label: 'Обновить сейчас', cls: 'primary', onclick: (close, body) => { decided = true; updateDownloading = true; startUpdateDownload(body); } }
+      ],
+      {
+        onClose: () => {
+          updateDialogOpen = false;
+          if (!decided) scheduleUpdateCheck(UPDATE_RETRY_LATER_MS);
+        }
+      });
     m.show();
     const a = el('modalBody').querySelector('#updWhatNew');
     if (a) a.onclick = ev => { ev.preventDefault(); showUpdateChanges(r); };
@@ -6083,7 +6216,7 @@
 
   async function startUpdateDownload(body) {
     const st = body ? body.querySelector('#updStatus') : null;
-    if (st) st.textContent = 'Подготовка…';
+    if (st) st.textContent = 'Подготовка к загрузке обновления…';
     await fetch('/api/update/download', { method: 'POST' }).catch(() => {});
     const tick = setInterval(async () => {
       const s = await fetch('/api/update/status', { cache: 'no-store' })
@@ -6091,12 +6224,14 @@
       if (!s) return;
       if (s.error) {
         clearInterval(tick);
+        updateDownloading = false;
         if (st) st.textContent = 'Не удалось обновить: ' + s.error;
+        scheduleUpdateCheck(UPDATE_CHECK_MS);
         return;
       }
       if (s.launched) {
         clearInterval(tick);
-        if (st) st.textContent = 'Установщик запущен. Программа закроется.';
+        if (st) st.textContent = 'Идёт тихая установка обновления… Программа установится сама и запустится заново.';
         return;
       }
       const done = (s.done / 1048576).toFixed(1);
@@ -6176,6 +6311,7 @@
       '<li><b>Shift + ЛКМ</b> — двигать карту, не добавляя точек;</li>' +
       '<li><b>«Отменить последнее»</b> — убрать последнюю точку (можно до нуля);</li>' +
       '<li><b>«+ Точка с названием…»</b> — добавить точку с координатами и именем; названия также можно вписать в списке «Точки маршрута — названия»;</li>' +
+      '<li><b>«показывать расстояния от первой вершины»</b> — галочка в панели создания и правки: показывает накопленное расстояние по маршруту от первой вершины до каждой следующей (1→2, 1→3 и т. д.); состояние сохраняется в маршруте;</li>' +
       '<li><b>ПКМ по вершине</b> в режиме правки или рисования — меню «Задать имя» / «Удалить» (удаляется только эта вершина, не весь маршрут);</li>' +
       '<li><b>«Завершить»</b> — сохранить маршрут/область, <b>«Отмена»</b> или <b>Esc</b> — выйти без сохранения.</li>' +
       '</ul>' +
@@ -6258,6 +6394,15 @@
 
   function showChanges() {
     showDoc('Изменения',
+      '<h3>Версия 1.1.0</h3>' +
+      '<p class="about-note">Добавлено</p>' +
+      '<ul>' +
+      '<li>Во всех маршрутах и областях — галочка «показывать расстояния от первой вершины»: накапливает расстояние по маршруту и показывает подписи вида 1→2: 300 м, 1→3: 800 м; настройка сохраняется в объекте.</li>' +
+      '<li>Фоновая проверка обновлений при запуске и раз в час во время работы приложения.</li>' +
+      '<li>Если в окне обновления нажать «Позже», предложение повторится через 2 часа или при следующем запуске.</li>' +
+      '<li>Обновление устанавливается автоматически поверх текущей версии, без удаления старой, и после установки приложение запускается само.</li>' +
+      '</ul>' +
+
       '<h3>Версия 1.0.1</h3>' +
       '<ul>' +
       '<li>Названия именованных вершин маршрутов, линий и областей теперь всегда видны на карте, а не только в режиме правки.</li>' +
@@ -6505,6 +6650,7 @@
   }
 
   function syncEditAreaUI() {
+    if (el('editShowDist')) el('editShowDist').checked = !!(EDIT && EDIT.showDist);
     const box = el('editAreaBox');
     if (!box) return;
     const isArea = !!(EDIT && EDIT.f && EDIT.f.kind === 'area');
@@ -6527,7 +6673,8 @@
       orig: f.coords.map(p => [p[0], p[1]]),
       origColor: f.color || '',
       origProps: JSON.parse(JSON.stringify(f.props || {})),
-      names: lineNames(f)
+      names: lineNames(f),
+      showDist: !!(f.props && f.props.showDist)
     };
     selected = f;
     const panel = el('editPanel');
@@ -6566,12 +6713,15 @@
     const L = EDIT.L, f = EDIT.f;
     if (f.coords.length < 2) { toast('В линии должно остаться хотя бы две точки', true); return; }
     setLineNamesOnFeature(f, EDIT.names || []);
+    let p = Object.assign({}, f.props || {});
     if (f.kind === 'area') {
-      const p = Object.assign({}, f.props || {}, { closed: true });
+      p.closed = true;
       if (!p.fillColor) p.fillColor = f.color || L.color || '#4fb99f';
       if (p.fillOpacity == null || !isFinite(Number(p.fillOpacity))) p.fillOpacity = 0.18;
-      f.props = p;
     }
+    if (EDIT.showDist) p.showDist = true;
+    else delete p.showDist;
+    f.props = p;
     syncLineToCompact(L, f);
     touchLayer(L);
     saveLayers();
@@ -6585,6 +6735,11 @@
   function bindEditPanel() {
     if (el('editSave')) el('editSave').onclick = () => saveLineEdit();
     if (el('editCancel')) el('editCancel').onclick = () => { stopLineEdit(true); toast('Правка отменена'); };
+    if (el('editShowDist')) el('editShowDist').onchange = e => {
+      if (!EDIT) return;
+      EDIT.showDist = !!e.target.checked;
+      dirty = true; schedule();
+    };
     if (el('editAddNamed')) el('editAddNamed').onclick = () => {
       if (!EDIT) return;
       vertexNameDialog(v => {
@@ -6630,7 +6785,8 @@
       style: isArea ? 'solid' : (ST.routeStyle || 'dash'),
       width: ST.routeWidth || 4,
       fillColor: ST.areaFillColor || '#4fb99f',
-      fillOpacity: ST.areaFillOpacity != null ? Number(ST.areaFillOpacity) : 0.25
+      fillOpacity: ST.areaFillOpacity != null ? Number(ST.areaFillOpacity) : 0.25,
+      showDist: false
     };
     const panel = el('trackPanel');
     if (!panel) return;
@@ -6653,6 +6809,7 @@
       LAYERS.map(L => '<option value="' + L.id + '">' + escapeHTML(L.name) + '</option>').join('');
     tgt.value = '';
     el('trkCount').textContent = 'Точек: 0';
+    if (el('trkShowDist')) el('trkShowDist').checked = false;
     refreshTrackPointsList();
     panel.classList.remove('hidden');
     cv.classList.add('cross');
@@ -6722,6 +6879,15 @@
       } else if (hasLineNames(fp.vnames)) {
         row.push(fp.vnames.map(s => String(s == null ? '' : s).trim()));
       }
+      if (fp.showDist) {
+        if (feat.kind === 'area') {
+          row[10] = 1;
+        } else {
+          if (!Array.isArray(row[7])) row[7] = [];
+          while (row.length < 10) row.push(null);
+          row[10] = 1;
+        }
+      }
       cd.lines.push(row);
       L.features.push(feat);
       L.ix = null;
@@ -6748,6 +6914,7 @@
     const vnames = pts.map(p => String(p.name || '').trim());
     const props = { name: name, route: !isArea, track: false, folder: name };
     if (hasLineNames(vnames)) props.vnames = vnames;
+    if (TRACK.showDist) props.showDist = true;
     if (isArea) {
       props.closed = true;
       props.fillColor = TRACK.fillColor || TRACK.color || '#4fb99f';
@@ -6789,6 +6956,11 @@
     if (el('trkCancel')) el('trkCancel').onclick = () => closeTrackPanel();
     if (el('trkUndo')) el('trkUndo').onclick = () => undoTrackVertex();
     if (el('trkFinish')) el('trkFinish').onclick = () => finishTrack();
+    if (el('trkShowDist')) el('trkShowDist').onchange = e => {
+      if (!TRACK) return;
+      TRACK.showDist = !!e.target.checked;
+      dirty = true; schedule();
+    };
     if (el('trkAddNamed')) el('trkAddNamed').onclick = () => {
       if (!TRACK) return;
       vertexNameDialog(v => {

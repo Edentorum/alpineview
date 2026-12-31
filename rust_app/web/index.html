@@ -86,6 +86,7 @@
         </div>
         <div class="hint" id="trkCount">Точек: 0</div>
         <div class="hint" id="trkHint">ЛКМ на карте — точка. Линия тянется от предыдущей точки. Shift + ЛКМ — двигать карту, не добавляя точек.</div>
+        <label class="check"><input type="checkbox" id="trkShowDist"> показывать расстояния от первой вершины</label>
         <div class="sectitle">Точки маршрута — названия</div>
         <div id="trkPointsList" class="vnames-list"></div>
         <div class="row btns">
@@ -103,6 +104,7 @@
         <div class="sectitle" id="editTitle">Правка маршрута</div>
         <div class="hint" id="editCount">Точек: 0</div>
         <div class="hint">ЛКМ по линии — вставить точку в это место. Вершину можно перетащить. ПКМ по вершине — меню: задать имя или удалить вершину. Для области «Сохранить» замыкает контур от последней вершины к первой. Shift + ЛКМ — двигать карту.</div>
+        <label class="check"><input type="checkbox" id="editShowDist"> показывать расстояния от первой вершины</label>
         <div id="editAreaBox" class="hidden">
           <div class="row"><label>Цвет линии</label><input id="editAreaLine" type="color" value="#ff4d4d"></div>
           <div class="row"><label>Цвет заливки</label><input id="editAreaFill" type="color" value="#4fb99f"></div>

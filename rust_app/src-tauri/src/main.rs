@@ -660,7 +660,12 @@ fn update_download(app: tauri::AppHandle) {
                 return Err("скачанный файл повреждён (не совпал хеш)".to_string());
             }
         }
-        std::process::Command::new(&dst).spawn().map_err(|e| e.to_string())?;
+        // Тихая установка поверх текущей версии без удаления, затем автозапуск новой версии.
+        // /UPDATE — не показывать страницу удаления/переустановки; /R — запустить AlpineView после установки.
+        std::process::Command::new(&dst)
+            .args(["/S", "/UPDATE", "/R"])
+            .spawn()
+            .map_err(|e| e.to_string())?;
         {
             let mut st = locks().update.lock().unwrap();
             st["running"] = json!(false);
